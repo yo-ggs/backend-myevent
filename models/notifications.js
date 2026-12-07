@@ -21,6 +21,7 @@ const notificationSchema = new mongoose.Schema({
 
   type: {
     type: String,
+    enum: ['invitation', 'joined', 'reminder', 'message'],
     required: true,
   },
 

@@ -1,10 +1,7 @@
 const mongoose = require('mongoose');
 
-// Sous-document Media
-const mediaSchema = mongoose.Schema({
-    url: String,
-    publicId: String,
-}, { _id: false });
+// Sous-document Media partagé (fichier sur Cloudinary)
+const mediaSchema = require('./media');
 
 // Schéma Message
 const messageSchema = mongoose.Schema({
