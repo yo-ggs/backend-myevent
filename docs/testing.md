@@ -46,12 +46,12 @@ C'est le **strict minimum** du projet : les routes principales, avec pour chacun
 
 | Fichier | Routes | Tests | État |
 |---|---|---|---|
-| `tests/users.route.test.js` | `POST /users/signup`, `POST /users/signin` | compte créé + mot de passe hashé · champ manquant (400) · email déjà pris (409) · connexion OK · mauvais mot de passe (401) | 🔴 route à coder |
+| `tests/users.route.test.js` | `POST /users/signup`, `GET /users/verify/:token`, `POST /users/resend-email`, `POST /users/signin` | signup : compte créé sans photo (201) + mot de passe hashé · avec photo (Cloudinary simulé) · compte non validé + e-mail envoyé avec le `verificationToken` (envoi simulé avec `jest.mock`) · compte créé même si l'e-mail échoue · champ manquant (400) · email déjà pris (409) — verify : bon token · token inconnu (400) · lien déjà utilisé (400) — resend : nouveau token qui remplace l'ancien · non connecté (401) · déjà validé (400) · échec d'envoi (500) — signin : connexion OK · mauvais mot de passe (401) | ✅ signup / verify / resend · 🔴 signin à coder |
 | `tests/events.route.test.js` | `POST /events`, `POST /events/:eventId/join` | event créé + créateur organisateur · non connecté (401) · rejoindre un event · rejoindre deux fois (409) | 🔴 route à coder |
 | `tests/publications.route.test.js` | `POST /publications` | post publié · `kind` invalide (400) | 🔴 route à coder |
 | `tests/upload.route.test.js` | `POST /api/upload` | image envoyée (Cloudinary simulé avec `jest.mock`) · pas de fichier (400) | ✅ |
 
-Pour travailler sur une seule route : `yarn test users` (ou `events`, `publications`).
+Pour travailler sur une seule route : `yarn test tests/users` (ou `events`, `publications`). Pour users, gardez le préfixe `tests/` : Jest compare le mot au chemin complet du fichier, et « users » apparaît déjà dans `/Users/...` sur macOS, ce qui lancerait tous les tests.
 
 Outil supplémentaire dans `tests/setup/db.js` : `createLoggedUser(token)` crée directement en base un utilisateur avec un token et renvoie le header `Authorization` à envoyer. Il permet de tester les routes protégées sans dépendre de l'inscription.
 

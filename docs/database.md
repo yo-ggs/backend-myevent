@@ -52,7 +52,8 @@ Le front doit envoyer exactement ces valeurs, sinon Mongoose refuse le document.
 | Collection | Index | Pourquoi |
 |---|---|---|
 | `users` | `email` unique | Un compte par adresse |
-| `users` | `googleId`, `token` uniques + `sparse` | Uniques, mais plusieurs users peuvent ne pas en avoir |
+| `users` | `token` unique + `sparse` | Unique, mais un user peut ne pas en avoir |
+| `users` | `googleId` unique + `sparse` | ⚠️ Champ à retirer du modèle : la connexion Google est abandonnée (voir [decisions.md](decisions.md)) |
 | `events` | `inviteToken` unique + `sparse` | Un lien d'invitation par event |
 | `events` | `location` en `2dsphere` | Recherche d'events par distance (écran Explorer) |
 | `participants` | `{ event, user }` unique | Un user n'apparaît qu'une fois par event |
