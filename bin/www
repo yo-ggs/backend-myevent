@@ -4,6 +4,9 @@
  * Module dependencies.
  */
 
+require('dotenv').config();
+require('../models/connection');
+
 var app = require('../app');
 var debug = require('debug')('backend-myevent:server');
 var http = require('http');
