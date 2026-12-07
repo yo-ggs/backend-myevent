@@ -1,6 +1,10 @@
 Inititalisation du backend :
 
-A été fait :
+## module installé
+
+yarn add cloudinary
+
+A été fait au démarrage:
 
 ## Créer le projet backend:
 
