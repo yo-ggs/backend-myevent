@@ -7,6 +7,9 @@ function assertTestDatabase() {
   if (!uri.startsWith("mongodb://127.0.0.1")) {
     throw new Error("Les tests doivent utiliser la base en mémoire, pas la vraie base !");
   }
+  // app.js ne se connecte plus à MongoDB (c'est bin/www qui le fait au démarrage du serveur) :
+  // les tests ouvrent donc eux-mêmes la connexion, une fois la vérification faite.
+  require("../../models/connection");
 }
 
 // Vide toutes les collections : à appeler dans un beforeEach pour que chaque test parte de zéro
