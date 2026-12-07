@@ -11,14 +11,14 @@ Règles de travail de l'équipe sur ce dépôt. Le même fonctionnement s'appliq
 
 ## Conventions
 
-| Sujet | Convention |
-|---|---|
-| Noms de branches | `feature/...` (nouvelle fonctionnalité), `fix/...` (correction), `chore/...` (config, outils, doc) |
-| Messages de commit | Courts, clairs, au présent : `ajout de la route POST /publications` |
-| Gestionnaire de paquets | **Yarn uniquement** (pas de `npm install`, pour ne pas créer de `package-lock.json`) |
-| Variables d'environnement | Jamais de `.env` commité. Toute nouvelle variable est ajoutée (sans valeur) dans `.env.example` |
-| Documentation | Une PR qui ajoute ou modifie une route met aussi à jour [docs/api.md](docs/api.md) |
-| Tests | Une nouvelle route arrive avec son fichier de test (voir [docs/testing.md](docs/testing.md)) |
+| Sujet                     | Convention                                                                                         |
+| ------------------------- | -------------------------------------------------------------------------------------------------- |
+| Noms de branches          | `feature/...` (nouvelle fonctionnalité), `fix/...` (correction), `chore/...` (config, outils, doc) |
+| Messages de commit        | Courts, clairs, au présent : `ajout de la route POST /publications`                                |
+| Gestionnaire de paquets   | **Yarn uniquement** (pas de `npm install`, pour ne pas créer de `package-lock.json`)               |
+| Variables d'environnement | Jamais de `.env` commité. Toute nouvelle variable est ajoutée (sans valeur) dans `.env.example`    |
+| Documentation             | Une PR qui ajoute ou modifie une route met aussi à jour [docs/api.md](docs/api.md)                 |
+| Tests                     | Une nouvelle route arrive avec son fichier de test (voir [docs/testing.md](docs/testing.md))       |
 
 Après un `git pull` qui modifie `package.json`, chacun relance `yarn install`.
 
@@ -110,14 +110,14 @@ git push
 
 ## Commandes utiles au quotidien
 
-| Besoin | Commande |
-|---|---|
-| Voir sur quelle branche je suis | `git branch` |
-| Voir toutes les branches, y compris sur GitHub | `git branch -a` |
-| Récupérer les nouvelles branches des autres | `git fetch` |
-| Aller sur la branche d'un coéquipier | `git switch nom-de-sa-branche` |
-| Voir l'historique | `git log --oneline --graph` |
-| Mettre de côté du travail non commité | `git stash` puis `git stash pop` |
+| Besoin                                         | Commande                         |
+| ---------------------------------------------- | -------------------------------- |
+| Voir sur quelle branche je suis                | `git branch`                     |
+| Voir toutes les branches, y compris sur GitHub | `git branch -a`                  |
+| Récupérer les nouvelles branches des autres    | `git fetch`                      |
+| Aller sur la branche d'un coéquipier           | `git switch nom-de-sa-branche`   |
+| Voir l'historique                              | `git log --oneline --graph`      |
+| Mettre de côté du travail non commité          | `git stash` puis `git stash pop` |
 
 ## Protection de `main` sur GitHub (à configurer une fois)
 

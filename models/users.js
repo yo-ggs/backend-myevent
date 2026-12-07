@@ -1,55 +1,55 @@
-const mongoose = require('mongoose');
+const mongoose = require("mongoose");
 
 // Sous-document Media partagé (fichier sur Cloudinary)
-const mediaSchema = require('./media');
+const mediaSchema = require("./media");
 
 // Schéma User
 const userSchema = mongoose.Schema({
-    firstname: String,
-    lastname: String,
+  firstname: String,
+  lastname: String,
 
-    email: {
-        type: String,
-        unique: true,
-    },
+  email: {
+    type: String,
+    unique: true,
+  },
 
-    password: String,
+  password: String,
 
-    googleId: {
-        type: String,
-        unique: true,
-        sparse: true,
-    },
+  googleId: {
+    type: String,
+    unique: true,
+    sparse: true,
+  },
 
-    avatar: mediaSchema,
+  avatar: mediaSchema,
 
-    city: String,
+  city: String,
 
-    isVerified: {
-        type: Boolean,
-        default: false,
-    },
+  isVerified: {
+    type: Boolean,
+    default: false,
+  },
 
-    verificationToken: String,
+  verificationToken: String,
 
-    onboardingDone: {
-        type: Boolean,
-        default: false,
-    },
+  onboardingDone: {
+    type: Boolean,
+    default: false,
+  },
 
-    token: {
-        type: String,
-        unique: true,
-        sparse: true, // plusieurs users sans token ne déclenchent pas d'erreur de doublon
-    },
+  token: {
+    type: String,
+    unique: true,
+    sparse: true, // plusieurs users sans token ne déclenchent pas d'erreur de doublon
+  },
 
-    createdAt: {
-        type: Date,
-        default: Date.now,
-    },
+  createdAt: {
+    type: Date,
+    default: Date.now,
+  },
 });
 
 // Création du modèle
-const User = mongoose.model('users', userSchema);
+const User = mongoose.model("users", userSchema);
 
 module.exports = User;

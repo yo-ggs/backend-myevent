@@ -34,7 +34,8 @@ cp .env.example .env   # puis remplir les valeurs (voir ci-dessous)
 | `CLOUDINARY_CLOUD_NAME` | Nom du compte Cloudinary |
 | `CLOUDINARY_API_KEY` | Clé API Cloudinary |
 | `CLOUDINARY_API_SECRET` | Secret API Cloudinary |
-| `GOOGLE_CLIENT_ID` | Identifiant OAuth pour la connexion Google |
+| `RESEND_API_KEY` | Clé API Resend (envoi des e-mails de validation) |
+| `BACKEND_URL` | URL publique de l'API, utilisée dans le lien de validation (en local : `http://localhost:3000`) |
 
 Les valeurs ne sont jamais commitées : demande-les à un membre de l'équipe.
 
@@ -68,3 +69,4 @@ Les tests utilisent une base en mémoire, jamais la vraie base. Détails : [docs
 
 - Tâches et sprints : [Trello – Projet MyEvent](https://trello.com/b/de0VL2ny/projet-myevent)
 - Schéma de la base : [FigJam – BDD](https://www.figma.com/board/0M5zqnUyMKZUEzvtNaUWEK/BDD)
+- Dépôt frontend : [yo-ggs/frontend-myevent](https://github.com/yo-ggs/frontend-myevent)
