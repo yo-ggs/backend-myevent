@@ -1,0 +1,31 @@
+// Outils pour les tests qui lisent ou écrivent dans la base (en mémoire).
+const mongoose = require("mongoose");
+
+// Sécurité : refuse de tourner si la connexion ne pointe pas sur la base en mémoire
+function assertTestDatabase() {
+  const uri = process.env.CONNECTION_STRING || "";
+  if (!uri.startsWith("mongodb://127.0.0.1")) {
+    throw new Error("Les tests doivent utiliser la base en mémoire, pas la vraie base !");
+  }
+}
+
+// Vide toutes les collections : à appeler dans un beforeEach pour que chaque test parte de zéro
+async function clearDatabase() {
+  const collections = Object.values(mongoose.connection.collections);
+  await Promise.all(collections.map((collection) => collection.deleteMany({})));
+}
+
+// Ferme la connexion : à appeler dans un afterAll, sinon Jest reste bloqué
+async function closeDatabase() {
+  await mongoose.connection.close();
+}
+
+// Crée directement en base un utilisateur connecté (avec un token) et renvoie le header à envoyer.
+// Permet de tester les routes protégées sans dépendre des routes d'inscription / connexion.
+async function createLoggedUser(token = "token-test") {
+  const User = require("../../models/users");
+  const user = await User.create({ firstname: "Test", lastname: "User", email: `${token}@test.fr`, token });
+  return { user, auth: { Authorization: `Bearer ${token}` } };
+}
+
+module.exports = { assertTestDatabase, clearDatabase, closeDatabase, createLoggedUser };
