@@ -4,6 +4,8 @@ const uid2 = require('uid2');
 const uniqid = require('uniqid');
 const fs = require('fs');
 
+
+
 const User = require('../models/users');
 const cloudinary = require('../config/cloudinary');
 
@@ -12,15 +14,8 @@ const router = express.Router();
 /* Créer son compte */
 router.post('/signup', async (req, res) => {
   //recup et verif des champsenvoyés
-  const { firstname, lastname, email, password } = req.body;
-  const photo = req.files?.photo;
-  console.log({
-  firstname: Boolean(firstname),
-  lastname: Boolean(lastname),
-  email: Boolean(email),
-  password: Boolean(password),
-  photo: Boolean(photo),
-});
+const { firstname, lastname, email, password } = req.body ?? {};
+ const photo = req.files?.photo;
   if (!firstname || !lastname || !email || !password || !photo) {
     return res.status(400).json({
       result: false,
@@ -70,5 +65,7 @@ return res.status(201).json({
   token,
 });
 });
+
+
 
 module.exports = router;
