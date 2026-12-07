@@ -1,0 +1,101 @@
+# Tests
+
+## Outils
+
+| Outil | Rôle |
+|---|---|
+| **Jest** | Lance les tests (tous les fichiers `*.test.js`) |
+| **supertest** | Appelle les routes d'Express sans démarrer le serveur |
+| **mongodb-memory-server** | Crée une base MongoDB temporaire en mémoire pendant les tests |
+
+**Les tests n'écrivent jamais dans la vraie base Atlas.**
+
+> Au tout premier lancement, mongodb-memory-server télécharge un binaire MongoDB (environ 100 Mo). C'est normal, il est mis en cache ensuite.
+
+## Lancer les tests
+
+```bash
+yarn test                  # tous les tests
+yarn test publications     # seulement les fichiers dont le nom contient « publications »
+yarn test --watch          # relance les tests à chaque sauvegarde
+```
+
+Les lignes `POST /api/upload 400 …` dans la sortie viennent du logger `morgan` : c'est normal.
+
+## Comment ça marche
+
+| Fichier | Rôle |
+|---|---|
+| `tests/setup/globalSetup.js` | Avant tous les tests : démarre la base en mémoire et remplace `CONNECTION_STRING` par son adresse. `models/connection.js` se connecte donc à cette base (dotenv ne remplace pas une variable déjà définie). |
+| `tests/setup/globalTeardown.js` | Après tous les tests : arrête la base en mémoire, toutes les données disparaissent. |
+| `tests/setup/db.js` | Outils à utiliser dans les tests (voir ci-dessous). |
+
+Outils de `tests/setup/db.js` :
+
+- `assertTestDatabase()` : sécurité, fait planter le test si on n'est pas sur la base en mémoire. À appeler **avant** de `require` `app.js` ou `models/connection.js`.
+- `clearDatabase()` : vide toutes les collections. À mettre dans un `beforeEach` pour que chaque test parte de zéro.
+- `closeDatabase()` : ferme la connexion. À mettre dans un `afterAll`, sinon Jest reste bloqué.
+
+Le script `test` du `package.json` lance Jest avec `--experimental-vm-modules` : c'est nécessaire pour que le driver MongoDB se connecte dans Jest (voir [decisions.md](decisions.md)).
+
+## Fichiers de test existants
+
+| Fichier | Ce qu'il teste |
+|---|---|
+C'est le **strict minimum** du projet : les routes principales, avec pour chacune le cas qui marche et l'erreur principale. Les routes sont développées en **TDD** : les tests ont été écrits avant le code et décrivent le contrat de [api.md](api.md). Tant qu'une route n'est pas codée, son test échoue avec un 404 : c'est normal.
+
+| Fichier | Routes | Tests | État |
+|---|---|---|---|
+| `tests/users.route.test.js` | `POST /users/signup`, `POST /users/signin` | compte créé + mot de passe hashé · champ manquant (400) · email déjà pris (409) · connexion OK · mauvais mot de passe (401) | 🔴 route à coder |
+| `tests/events.route.test.js` | `POST /events`, `POST /events/:eventId/join` | event créé + créateur organisateur · non connecté (401) · rejoindre un event · rejoindre deux fois (409) | 🔴 route à coder |
+| `tests/publications.route.test.js` | `POST /publications` | post publié · `kind` invalide (400) | 🔴 route à coder |
+| `tests/upload.route.test.js` | `POST /api/upload` | image envoyée (Cloudinary simulé avec `jest.mock`) · pas de fichier (400) | ✅ |
+
+Pour travailler sur une seule route : `yarn test users` (ou `events`, `publications`).
+
+Outil supplémentaire dans `tests/setup/db.js` : `createLoggedUser(token)` crée directement en base un utilisateur avec un token et renvoie le header `Authorization` à envoyer. Il permet de tester les routes protégées sans dépendre de l'inscription.
+
+`tests/setup/perWorkerDb.js` donne une base séparée à chaque processus Jest : les fichiers de test tournent en parallèle sans effacer les données des autres.
+
+## Écrire un nouveau test
+
+**Nommage** : `tests/<sujet>.<type>.test.js`, par exemple `events.model.test.js` ou `events.route.test.js`.
+
+### Tester un modèle (sans base)
+
+```js
+const mongoose = require("mongoose");
+const Event = require("../models/events");
+
+it("refuse un type d'event inconnu", async () => {
+  const event = new Event({ organiser: new mongoose.Types.ObjectId(), type: "piscine" });
+  await expect(event.validate()).rejects.toThrow();
+});
+```
+
+### Tester une route qui utilise la base
+
+```js
+const request = require("supertest");
+const { assertTestDatabase, clearDatabase, closeDatabase } = require("./setup/db");
+
+assertTestDatabase(); // toujours AVANT de require app.js
+const app = require("../app");
+
+beforeEach(clearDatabase);
+afterAll(closeDatabase);
+
+it("POST /publications crée une publication", async () => {
+  const res = await request(app).post("/publications").send({ kind: "post" /* ... */ });
+  expect(res.statusCode).toBe(200);
+  expect(res.body.result).toBe(true);
+});
+```
+
+### Que tester pour une route ?
+
+- Le cas qui marche (200 + bonne réponse)
+- Les champs manquants ou invalides (400)
+- Sans token / mauvais token (401) si la route est protégée
+- Sans les droits (403) si la route dépend du rôle
+- Que la base contient bien ce qu'on attend après l'appel

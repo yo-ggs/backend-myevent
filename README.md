@@ -1,157 +1,70 @@
-Inititalisation du backend :
+# MyEvent – Backend
 
-## module installé
+API de **MyEvent**, l'application mobile pour organiser des événements entre proches (anniversaires, mariages, apéros, concerts…) : création d'events, invitations, fil de publications (posts, sondages, comptes à rebours), messagerie et notifications.
 
-yarn add cloudinary
+Projet de fin de formation La Capsule — Jennifer, Jean-Paul, Yazid, Yohann.
 
-A été fait au démarrage:
+## Stack
 
-## Créer le projet backend:
+- **Node.js** + **Express 5**
+- **MongoDB Atlas** + **Mongoose**
+- **Cloudinary** pour les images et vidéos
+- **Jest** + **supertest** + **mongodb-memory-server** pour les tests
 
-- initialiser express : npm install express-generator -g
-- express --no-view --git ./
-- yarn install
-- yarn add cors
-- app.js (ligne 10) : ...const cors = require('cors');app.use(cors());…
+## Prérequis
 
-## Ajouter variable d’environnement
+- Node.js (version récente, LTS conseillée)
+- Yarn : `npm install -g yarn`
+- Un accès à la base MongoDB Atlas et au compte Cloudinary de l'équipe
 
-- yarn add dotenv
-- Ajoutez la ligne ci-dessous à la ligne 1 du fichier app.js : “require('dotenv').config();”
-- ajouter une ligne “.env” dans le fichier .gitignore.
-- création des fichiers .env et env.example
+## Installation
 
-## Ajout MangoDb
+```bash
+git clone https://github.com/yo-ggs/backend-myevent.git
+cd backend-myevent
+yarn install
+cp .env.example .env   # puis remplir les valeurs (voir ci-dessous)
+```
 
-- yarn add mongoose
-- Créer le dossier “models” avec connection.js
-- importer connection.js dans app.js : require("./models/connection");
-- importer les model dans les routes pour les utiliser. ex : const User = require("../models/users");
+### Variables d'environnement
 
-## Création d’un token avec le module uid2\*\*
+| Variable | Rôle |
+|---|---|
+| `CONNECTION_STRING` | URL de connexion MongoDB Atlas |
+| `CLOUDINARY_CLOUD_NAME` | Nom du compte Cloudinary |
+| `CLOUDINARY_API_KEY` | Clé API Cloudinary |
+| `CLOUDINARY_API_SECRET` | Secret API Cloudinary |
+| `GOOGLE_CLIENT_ID` | Identifiant OAuth pour la connexion Google |
 
-- Installation du module côté backend : yarn add uid2
+Les valeurs ne sont jamais commitées : demande-les à un membre de l'équipe.
 
-## Mécanique de hachage avec le module bcrypt\*\*
+## Lancer le serveur
 
-- Installation du module côté backend : yarn add bcrypt
+```bash
+yarn start    # démarre l'API sur http://localhost:3000
+nodemon       # même chose, avec redémarrage automatique à chaque sauvegarde
+```
 
-## JSON Web Token
+## Lancer les tests
 
-- Installation des Dépendances sur le Backend : yarn add jsonwebtoken bcryptjs express
+```bash
+yarn test
+```
 
-# Workflow Github
+Les tests utilisent une base en mémoire, jamais la vraie base. Détails : [docs/testing.md](docs/testing.md).
 
-## Les règles de base
+## Documentation
 
-Personne ne travaille directement sur main. main contient toujours du code qui fonctionne.
-Une branche par fonctionnalité ou par correction, courte et ciblée (ex. feature/login, fix/connexion-db).
+| Document | Contenu |
+|---|---|
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Workflow Git, branches, pull requests, conventions de l'équipe |
+| [docs/architecture.md](docs/architecture.md) | Organisation des dossiers et fonctionnement d'une requête |
+| [docs/database.md](docs/database.md) | Collections MongoDB, sous-documents et relations |
+| [docs/api.md](docs/api.md) | Liste des routes : body attendu, réponses, erreurs |
+| [docs/testing.md](docs/testing.md) | Écrire et lancer les tests |
+| [docs/decisions.md](docs/decisions.md) | Choix techniques et leurs raisons |
 
-Tout arrive sur main par une Pull Request (PR), relue par au moins un coéquipier.
+## Liens utiles
 
-On met sa branche à jour avec main souvent, pour éviter les gros conflits.
-
-Le cycle complet, en commandes
-
-1. Avant de commencer : partir d'un main à jour
-
-### git switch main # ou : git checkout main
-
-### git pull # récupère le travail des autres
-
-2. Créer sa branche
-
-### git switch -c feature/creation-evenement
-
-(checkout et switch font la même chose pour changer de branche. switch est la commande plus récente et plus claire, mais les deux marchent.)
-
-3. Travailler et commiter régulièrement
-
-### git status # voir ce qui a changé
-
-### git add routes/events.js # ou : git add . (tout)
-
-### git commit -m "Ajout de la route POST /events"
-
-Fais des petits commits avec des messages clairs plutôt qu'un seul énorme à la fin.
-
-4. Pousser sa branche sur GitHub
-
-### git push -u origin feature/creation-evenement # la 1re fois
-
-### git push # les fois suivantes
-
-5. Ouvrir la Pull Request
-   Sur GitHub, un bandeau « Compare & pull request » apparaît. Clique dessus, décris ce que tu as fait et ajoute un coéquipier en reviewer.
-
-Avec le GitHub CLI, si tu l'as installé :
-
-### gh pr create --base main --fill
-
-6. Review puis merge
-   Le reviewer lit le code, commente ou approuve.
-   Si on te demande des corrections : tu modifies sur la même branche, tu fais commit puis push, et la PR se met à jour toute seule.
-   Une fois la PR approuvée : bouton « Merge pull request » sur GitHub, puis « Delete branch ».
-
-7. Revenir sur main et nettoyer
-
-### git switch main
-
-### git pull # récupère ton merge
-
-### git branch -d feature/creation-evenement # supprime la branche locale
-
-Puis on repart à l'étape 2 pour la tâche suivante.
-
-Mettre sa branche à jour pendant qu'on travaille
-Si un coéquipier a mergé quelque chose sur main pendant que tu bosses :
-
-### git switch main
-
-### git pull
-
-### git switch feature/creation-evenement
-
-### git merge main
-
-Pour un conflit :
-
-Ouvre les fichiers signalés. VS Code affiche les blocs <<<<<<< / >>>>>>> avec des boutons « Accept Current / Incoming / Both ».
-Garde le bon code, puis :
-git add .
-git commit # finalise le merge
-git push
-
-Commandes utiles au quotidien
-Besoin Commande
-
-### git branch # Voir sur quelle branche je suis
-
-### git branch -a # Voir toutes les branches, y compris celles sur GitHub
-
-### git fetch # Récupérer les nouvelles branches des autres
-
-### git switch nom-de-sa-branche # Aller sur la branche d'un coéquipier
-
-### git log --oneline --graph # Voir l'historique
-
-### git stash puis git stash pop # Mettre de côté du travail non commité
-
-À configurer une fois sur GitHub (recommandé)
-Dans le dépôt, va dans Settings → Branches → Add branch protection rule sur main :
-
-✅ Require a pull request before merging
-✅ Require approvals (1 suffit)
-
-Sans ces réglages, la règle « on ne pousse pas sur main » ne tient que si chacun la respecte. Avec, GitHub refuse les pushes directs. Ajoute aussi tes collaborateurs dans Settings → Collaborators s'ils n'y sont pas déjà.
-
-Conventions à fixer en équipe
-
-Noms de branches : feature/..., fix/..., chore/...
-
-Ne jamais commiter .env. Ton .gitignore l'exclut déjà, c'est bien. Mets plutôt les noms des variables (sans les valeurs) dans .env.example pour que les autres sachent quoi créer.
-
-Après un pull qui modifie package.json, chacun relance yarn install.
-Si vous avez aussi un dépôt frontend, le même workflow s'applique à chaque dépôt séparément.
-
-Je peux en faire une page à partager avec ton équipe si tu veux.
+- Tâches et sprints : [Trello – Projet MyEvent](https://trello.com/b/de0VL2ny/projet-myevent)
+- Schéma de la base : [FigJam – BDD](https://www.figma.com/board/0M5zqnUyMKZUEzvtNaUWEK/BDD)
