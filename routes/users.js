@@ -1,25 +1,25 @@
-const express = require("express");
-const bcrypt = require("bcrypt");
-const uid2 = require("uid2");
-const uniqid = require("uniqid");
-const fs = require("fs");
+const express = require('express');
+const bcrypt = require('bcrypt');
+const uid2 = require('uid2');
+const uniqid = require('uniqid');
+const fs = require('fs');
 
-const User = require("../models/users");
-const cloudinary = require("../config/cloudinary");
-const sendVerificationEmail = require("../modules/sendVerificationEmail");
-const getUserFromHeaders = require("../modules/auth");
+const User = require('../models/users');
+const cloudinary = require('../config/cloudinary');
+const sendVerificationEmail = require('../modules/sendVerificationEmail');
+const getUserFromHeaders = require('../modules/auth');
 
 const router = express.Router();
 
 /* Créer son compte */
-router.post("/signup", async (req, res) => {
+router.post('/signup', async (req, res) => {
   //recup et verif des champsenvoyés
   const { firstname, lastname, email, password } = req.body ?? {};
   const photo = req.files?.photo;
   if (!firstname || !lastname || !email || !password) {
     return res.status(400).json({
       result: false,
-      error: "Tous les champs sont obligatoires.",
+      error: 'Tous les champs sont obligatoires.',
     });
   }
   //verif si email deja utilisé
@@ -28,7 +28,7 @@ router.post("/signup", async (req, res) => {
     //409 permet d'informer que le compte entre en conflit car email existe déjà
     return res.status(409).json({
       result: false,
-      error: "Cet email est déjà utilisé.",
+      error: 'Cet email est déjà utilisé.',
     });
   }
   //hasher le mdp+genere le token
@@ -67,7 +67,7 @@ router.post("/signup", async (req, res) => {
     verificationToken,
   );
   if (emailError) {
-    console.error("Erreur envoi e-mail de vérification :", emailError);
+    console.error('Erreur envoi e-mail de vérification :', emailError);
   }
   //retourne champs utiles au frontet au token
   return res.status(201).json({
@@ -84,14 +84,14 @@ router.post("/signup", async (req, res) => {
 });
 
 /* Valider son adresse e-mail (lien reçu par e-mail) */
-router.get("/verify/:token", async (req, res) => {
+router.get('/verify/:token', async (req, res) => {
   //cherche le user qui possède ce token de vérification
   const user = await User.findOne({ verificationToken: req.params.token });
   if (!user) {
     //token inconnu, ou déjà utilisé
     return res.status(400).json({
       result: false,
-      error: "Lien de validation invalide ou déjà utilisé.",
+      error: 'Lien de validation invalide ou déjà utilisé.',
     });
   }
   //valide le compte et supprime le token pour qu'il ne serve qu'une fois
@@ -99,24 +99,36 @@ router.get("/verify/:token", async (req, res) => {
   user.verificationToken = undefined;
   await user.save();
 
-  return res.json({ result: true, message: "Adresse e-mail validée." });
+  return res.json({ result: true, message: 'Adresse e-mail validée.' });
 });
 
 /* Renvoyer l'e-mail de validation (nouveau token) */
-router.post("/resend-email", async (req, res) => {
+router.post('/resend-email', async (req, res) => {
   //retrouve le user connecté grâce au header Authorization: Bearer <token>
   const user = await getUserFromHeaders(req.headers);
   if (!user) {
-    return res.status(401).json({ result: false, error: "Non connecté." });
+    return res.status(401).json({ result: false, error: 'Non connecté.' });
   }
   if (user.isVerified) {
     return res
       .status(400)
-      .json({ result: false, error: "Adresse e-mail déjà validée." });
+      .json({ result: false, error: 'Adresse e-mail déjà validée.' });
   }
   //nouveau token : l'ancien lien ne fonctionne plus
   user.verificationToken = uid2(32);
   await user.save();
+  const { error: emailError } = await sendVerificationEmail(
+    user.email,
+    user.verificationToken,
+  );
+  if (emailError) {
+    console.error('Erreur renvoi e-mail de vérification :', emailError);
+    return res
+      .status(500)
+      .json({ result: false, error: "L'e-mail n'a pas pu être envoyé." });
+  }
+  return res.json({ result: true });
+});
 
 /* Se connecter */
 router.post('/signin', async (req, res) => {
@@ -135,7 +147,11 @@ router.post('/signin', async (req, res) => {
 
     // 3. Email inconnu OU mauvais mot de passe : même réponse,
     //    pour ne pas révéler si un email est inscrit
-    if (!user || !user.password || !bcrypt.compareSync(password, user.password)) {
+    if (
+      !user ||
+      !user.password ||
+      !bcrypt.compareSync(password, user.password)
+    ) {
       return res.status(401).json({
         result: false,
         error: 'Email ou mot de passe incorrect',
@@ -169,11 +185,11 @@ router.post('/signin', async (req, res) => {
 });
 
 /* Infos du user connecté (utilisée par l'écran de validation pour savoir si isVerified est passé à true) */
-router.get("/me", async (req, res) => {
+router.get('/me', async (req, res) => {
   //retrouve le user connecté grâce au header Authorization: Bearer <token>
   const user = await getUserFromHeaders(req.headers);
   if (!user) {
-    return res.status(401).json({ result: false, error: "Non connecté." });
+    return res.status(401).json({ result: false, error: 'Non connecté.' });
   }
   return res.json({
     result: true,
