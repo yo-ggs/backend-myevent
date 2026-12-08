@@ -27,7 +27,8 @@ URL de base en local : `http://localhost:3000`
 | POST | `/users/signup` | Créer un compte et envoyer l'e-mail de validation | Non | ✅ |
 | GET | `/users/verify/:token` | Valider son adresse e-mail (lien reçu par e-mail) | Non | ✅ |
 | POST | `/users/resend-email` | Renvoyer l'e-mail de validation (nouveau lien) | Oui | ✅ |
-| POST | `/users/signin` | Se connecter | Non | 🔴 à coder (test prêt) |
+| GET | `/users/me` | Infos du user connecté, dont `isVerified` | Oui | ✅ |
+| POST | `/users/signin` | Se connecter | Non | ✅ |
 | POST | `/events` | Créer un event | Oui | 🔴 à coder (test prêt) |
 | POST | `/events/:eventId/join` | Rejoindre un event public | Oui | 🔴 à coder (test prêt) |
 | POST | `/publications` | Publier dans un event | Oui | 🔴 à coder (test prêt) |
@@ -45,7 +46,7 @@ URL de base en local : `http://localhost:3000`
 
 Crée un compte. Le mot de passe est hashé avant d'être enregistré et un token de connexion est généré. Si une photo est envoyée, elle est stockée sur Cloudinary comme avatar.
 
-Un `verificationToken` est aussi généré, puis un e-mail contenant le lien de validation (`BACKEND_URL/users/verify/<verificationToken>`) est envoyé via Resend. Le compte est créé avec `isVerified: false`. Si l'envoi de l'e-mail échoue, l'erreur est loggée côté serveur, mais l'inscription réussit quand même.
+Un `verificationToken` est aussi généré, puis un e-mail contenant le lien de validation (`BACKEND_URL/users/verify/<verificationToken>`) est envoyé via Nodemailer, depuis le compte Gmail du projet (`GMAIL_USER`). Le compte est créé avec `isVerified: false`. Si l'envoi de l'e-mail échoue, l'erreur est loggée côté serveur, mais l'inscription réussit quand même.
 
 **Body** (`multipart/form-data`, ou JSON / form-urlencoded si aucune photo n'est envoyée)
 
@@ -82,7 +83,7 @@ Un `verificationToken` est aussi généré, puis un e-mail contenant le lien de 
 | 400 | `{ "result": false, "error": "Tous les champs sont obligatoires." }` | `firstname`, `lastname`, `email` ou `password` manquant |
 | 409 | `{ "result": false, "error": "Cet email est déjà utilisé." }` | Email déjà utilisé |
 
-> En développement, l'e-mail part de `onboarding@resend.dev` : Resend ne le délivre qu'à l'adresse du compte Resend tant qu'aucun domaine n'est vérifié.
+> L'e-mail part du Gmail du projet et peut être envoyé à n'importe quelle adresse (environ 500 envois par jour). En local, `BACKEND_URL` doit contenir l'IP du Mac et non `localhost`, sinon le lien ne s'ouvre pas sur le téléphone.
 
 ### GET /users/verify/:token
 
@@ -124,7 +125,38 @@ Renvoie l'e-mail de validation (bouton « Renvoyer l'email » de l'écran 01b2).
 |---|---|---|
 | 400 | `{ "result": false, "error": "Adresse e-mail déjà validée." }` | Le compte est déjà validé |
 | 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
-| 500 | `{ "result": false, "error": "L'e-mail n'a pas pu être envoyé." }` | Resend a refusé l'envoi (détail dans les logs du serveur) |
+| 500 | `{ "result": false, "error": "L'e-mail n'a pas pu être envoyé." }` | Gmail a refusé l'envoi, par exemple mauvais `GMAIL_APP_PASSWORD` (détail dans les logs du serveur) |
+
+### GET /users/me
+
+Renvoie les infos du user connecté. Utilisée par l'écran « Validation e-mail » du front, qui l'appelle toutes les 3 secondes (polling) pour savoir si `isVerified` est passé à `true` après le clic sur le lien, puis enchaîne sur l'onboarding.
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Réponse 200**
+
+```json
+{
+  "result": true,
+  "user": {
+    "id": "665f...",
+    "firstname": "Alice",
+    "lastname": "Martin",
+    "email": "alice@test.fr",
+    "avatar": { "url": "https://res.cloudinary.com/...", "publicId": "abc123" },
+    "isVerified": false,
+    "onboardingDone": false
+  }
+}
+```
+
+Le mot de passe et le `verificationToken` ne sont jamais renvoyés.
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
 
 ### POST /users/signin
 
