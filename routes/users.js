@@ -118,17 +118,54 @@ router.post("/resend-email", async (req, res) => {
   user.verificationToken = uid2(32);
   await user.save();
 
-  const { error: emailError } = await sendVerificationEmail(
-    user.email,
-    user.verificationToken,
-  );
-  if (emailError) {
-    console.error("Erreur renvoi e-mail de vérification :", emailError);
-    return res
-      .status(500)
-      .json({ result: false, error: "L'e-mail n'a pas pu être envoyé." });
+/* Se connecter */
+router.post('/signin', async (req, res) => {
+  // 1. Champs obligatoires (req.body peut être undefined avec Express 5 si aucun corps n'est envoyé)
+  const { email, password } = req.body ?? {};
+  if (!email || !password) {
+    return res.status(400).json({
+      result: false,
+      error: 'Email et mot de passe requis.',
+    });
   }
-  return res.json({ result: true });
+
+  try {
+    // 2. Chercher l'utilisateur par son email
+    const user = await User.findOne({ email: email.trim().toLowerCase() });
+
+    // 3. Email inconnu OU mauvais mot de passe : même réponse,
+    //    pour ne pas révéler si un email est inscrit
+    if (!user || !user.password || !bcrypt.compareSync(password, user.password)) {
+      return res.status(401).json({
+        result: false,
+        error: 'Email ou mot de passe incorrect',
+      });
+    }
+
+    // 4. Email non validé : bloqué (vérifié seulement après le mot de passe)
+    if (!user.isVerified) {
+      return res.status(403).json({
+        result: false,
+        error: 'Veuillez valider votre adresse e-mail avant de vous connecter.',
+      });
+    }
+
+    // 5. Succès : même format que signup, sans le mot de passe
+    return res.json({
+      result: true,
+      user: {
+        id: user.id,
+        firstname: user.firstname,
+        lastname: user.lastname,
+        email: user.email,
+        avatar: user.avatar,
+        onboardingDone: user.onboardingDone, // le front décide : onboarding ou accueil
+      },
+      token: user.token,
+    });
+  } catch (error) {
+    return res.status(500).json({ result: false, error: 'Erreur serveur.' });
+  }
 });
 
 module.exports = router;

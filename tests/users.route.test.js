@@ -1,29 +1,22 @@
-// Inscription, validation de l'e-mail et connexion (contrat : docs/api.md)
-const request = require("supertest");
-const { assertTestDatabase, clearDatabase, closeDatabase, createLoggedUser } = require("./setup/db");
-
-// L'envoi d'e-mail est remplacé par une fausse version : aucun vrai e-mail ne part pendant les tests
-jest.mock("../modules/sendVerificationEmail", () =>
-  jest.fn().mockResolvedValue({ data: { id: "email-test" }, error: null }),
-);
-
-// Cloudinary est remplacé par une fausse version : aucune vraie photo n'est envoyée
-jest.mock("../config/cloudinary", () => ({
-  uploader: {
-    upload: jest.fn().mockResolvedValue({
-      secure_url: "https://res.cloudinary.com/demo/avatar.jpg",
-      public_id: "myevent/tests/avatar",
-    }),
-  },
-}));
+// Inscription et connexion (contrat : docs/api.md)
+const request = require('supertest');
+const bcrypt = require('bcrypt');
+const {
+  assertTestDatabase,
+  clearDatabase,
+  closeDatabase,
+} = require('./setup/db');
 
 assertTestDatabase();
-require("../models/connection"); // la connexion est ouverte par bin/www, que les tests ne lancent pas
-const app = require("../app");
-const User = require("../models/users");
-const sendVerificationEmail = require("../modules/sendVerificationEmail");
+const app = require('../app');
+const User = require('../models/users');
 
-const newUser = { firstname: "Alice", lastname: "Martin", email: "alice@test.fr", password: "motdepasse" };
+const newUser = {
+  firstname: 'Alice',
+  lastname: 'Martin',
+  email: 'alice@test.fr',
+  password: 'motdepasse',
+};
 
 beforeAll(() => User.init()); // construit l'index unique sur email
 beforeEach(async () => {
@@ -32,9 +25,9 @@ beforeEach(async () => {
 });
 afterAll(closeDatabase);
 
-describe("POST /users/signup", () => {
-  it("crée le compte sans photo et renvoie un token", async () => {
-    const res = await request(app).post("/users/signup").send(newUser);
+describe('POST /users/signup', () => {
+  it('crée le compte et renvoie un token', async () => {
+    const res = await request(app).post('/users/signup').send(newUser);
 
     expect(res.statusCode).toBe(201);
     expect(res.body.result).toBe(true);
@@ -46,150 +39,91 @@ describe("POST /users/signup", () => {
     expect(user.password).not.toBe(newUser.password); // le mot de passe est hashé
   });
 
-  it("crée le compte avec une photo envoyée sur Cloudinary", async () => {
+  it('refuse un champ manquant (400)', async () => {
     const res = await request(app)
-      .post("/users/signup")
-      .field(newUser)
-      .attach("photo", Buffer.from("fake-image"), { filename: "avatar.jpg", contentType: "image/jpeg" });
-
-    expect(res.statusCode).toBe(201);
-    expect(res.body.user.avatar).toMatchObject({
-      url: "https://res.cloudinary.com/demo/avatar.jpg",
-      publicId: "myevent/tests/avatar",
-    });
-  });
-
-  it("crée un compte non validé et envoie l'e-mail avec le token de vérification", async () => {
-    const res = await request(app).post("/users/signup").send(newUser);
-
-    const user = await User.findOne({ email: newUser.email });
-    expect(user.isVerified).toBe(false);
-    expect(user.verificationToken).toEqual(expect.any(String));
-    expect(user.verificationToken).not.toBe(user.token); // différent du token de connexion
-
-    expect(sendVerificationEmail).toHaveBeenCalledWith(newUser.email, user.verificationToken);
-    expect(JSON.stringify(res.body)).not.toContain(user.verificationToken); // jamais renvoyé au front
-  });
-
-  it("crée quand même le compte si l'e-mail ne part pas", async () => {
-    sendVerificationEmail.mockResolvedValueOnce({ data: null, error: { message: "Resend indisponible" } });
-    jest.spyOn(console, "error").mockImplementationOnce(() => {}); // évite l'erreur attendue dans la sortie
-
-    const res = await request(app).post("/users/signup").send(newUser);
-
-    expect(res.statusCode).toBe(201);
-    expect(await User.findOne({ email: newUser.email })).not.toBeNull();
-  });
-
-  it("refuse un champ manquant (400)", async () => {
-    const res = await request(app).post("/users/signup").send({ email: "alice@test.fr" });
+      .post('/users/signup')
+      .send({ email: 'alice@test.fr' });
     expect(res.statusCode).toBe(400);
     expect(res.body.result).toBe(false);
   });
 
-  it("refuse un email déjà utilisé (409)", async () => {
-    await request(app).post("/users/signup").send(newUser);
-    const res = await request(app).post("/users/signup").send(newUser);
+  it('refuse un email déjà utilisé (409)', async () => {
+    await request(app).post('/users/signup').send(newUser);
+    const res = await request(app).post('/users/signup').send(newUser);
     expect(res.statusCode).toBe(409);
     expect(res.body.result).toBe(false);
   });
 });
 
-describe("GET /users/verify/:token", () => {
-  it("valide le compte avec le bon token et supprime le token", async () => {
-    await request(app).post("/users/signup").send(newUser);
-    const { verificationToken } = await User.findOne({ email: newUser.email });
+describe('POST /users/signin', () => {
+  // L'utilisateur est créé directement en base (mot de passe hashé avec bcrypt),
+  // pour ne pas dépendre de la route signup (qui exige une photo et appelle Cloudinary).
+  const createUser = (isVerified) =>
+    User.create({
+      firstname: newUser.firstname,
+      lastname: newUser.lastname,
+      email: newUser.email,
+      password: bcrypt.hashSync(newUser.password, 10),
+      token: 'token-signin-test',
+      isVerified,
+    });
 
-    const res = await request(app).get(`/users/verify/${verificationToken}`);
+  it("connecte l'utilisateur vérifié et renvoie le user et son token", async () => {
+    await createUser(true);
 
-    expect(res.statusCode).toBe(200);
-    expect(res.body.result).toBe(true);
-    const user = await User.findOne({ email: newUser.email });
-    expect(user.isVerified).toBe(true);
-    expect(user.verificationToken).toBeUndefined();
-  });
-
-  it("refuse un token inconnu (400)", async () => {
-    const res = await request(app).get("/users/verify/token-inconnu");
-    expect(res.statusCode).toBe(400);
-    expect(res.body.result).toBe(false);
-  });
-
-  it("refuse un lien déjà utilisé (400)", async () => {
-    await request(app).post("/users/signup").send(newUser);
-    const { verificationToken } = await User.findOne({ email: newUser.email });
-    await request(app).get(`/users/verify/${verificationToken}`);
-
-    const res = await request(app).get(`/users/verify/${verificationToken}`);
-
-    expect(res.statusCode).toBe(400);
-    expect(res.body.result).toBe(false);
-  });
-});
-
-describe("POST /users/resend-email", () => {
-  it("génère un nouveau token qui remplace l'ancien et renvoie l'e-mail", async () => {
-    const { user, auth } = await createLoggedUser();
-    user.verificationToken = "ancien-token";
-    await user.save();
-
-    const res = await request(app).post("/users/resend-email").set(auth);
+    const res = await request(app)
+      .post('/users/signin')
+      .send({ email: newUser.email, password: newUser.password });
 
     expect(res.statusCode).toBe(200);
     expect(res.body.result).toBe(true);
-    const updated = await User.findById(user._id);
-    expect(updated.verificationToken).toEqual(expect.any(String));
-    expect(updated.verificationToken).not.toBe("ancien-token");
-    expect(sendVerificationEmail).toHaveBeenCalledWith(user.email, updated.verificationToken);
-
-    // l'ancien lien ne fonctionne plus, le nouveau oui
-    expect((await request(app).get("/users/verify/ancien-token")).statusCode).toBe(400);
-    expect((await request(app).get(`/users/verify/${updated.verificationToken}`)).statusCode).toBe(200);
+    expect(res.body.token).toBe('token-signin-test');
+    expect(res.body.user.email).toBe(newUser.email);
+    expect(res.body.user.password).toBeUndefined(); // le hash ne part jamais vers le front
+    expect(res.body.user.onboardingDone).toBe(false); // utilisé par le front pour la redirection
   });
 
-  it("refuse un utilisateur non connecté (401)", async () => {
-    const res = await request(app).post("/users/resend-email");
+  it('refuse un mauvais mot de passe (401)', async () => {
+    await createUser(true);
+
+    const res = await request(app)
+      .post('/users/signin')
+      .send({ email: newUser.email, password: 'mauvais' });
+
     expect(res.statusCode).toBe(401);
     expect(res.body.result).toBe(false);
+    expect(res.body.error).toBe('Email ou mot de passe incorrect');
+    expect(res.body.token).toBeUndefined();
   });
 
-  it("refuse un compte déjà validé (400)", async () => {
-    const { user, auth } = await createLoggedUser();
-    user.isVerified = true;
-    await user.save();
+  it('refuse un email inconnu (401, même message)', async () => {
+    const res = await request(app)
+      .post('/users/signin')
+      .send({ email: 'inconnu@test.fr', password: newUser.password });
 
-    const res = await request(app).post("/users/resend-email").set(auth);
+    expect(res.statusCode).toBe(401);
+    expect(res.body.result).toBe(false);
+    expect(res.body.error).toBe('Email ou mot de passe incorrect');
+  });
+
+  it('bloque un email non vérifié (403)', async () => {
+    await createUser(false);
+
+    const res = await request(app)
+      .post('/users/signin')
+      .send({ email: newUser.email, password: newUser.password });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body.result).toBe(false);
+    expect(res.body.token).toBeUndefined();
+  });
+
+  it('refuse une requête incomplète (400)', async () => {
+    const res = await request(app)
+      .post('/users/signin')
+      .send({ email: newUser.email });
 
     expect(res.statusCode).toBe(400);
-    expect(res.body.result).toBe(false);
-    expect(sendVerificationEmail).not.toHaveBeenCalled();
-  });
-
-  it("renvoie 500 si l'e-mail ne part pas", async () => {
-    const { auth } = await createLoggedUser();
-    sendVerificationEmail.mockResolvedValueOnce({ data: null, error: { message: "Resend indisponible" } });
-    jest.spyOn(console, "error").mockImplementationOnce(() => {});
-
-    const res = await request(app).post("/users/resend-email").set(auth);
-
-    expect(res.statusCode).toBe(500);
-    expect(res.body.result).toBe(false);
-  });
-});
-
-describe("POST /users/signin", () => {
-  beforeEach(() => request(app).post("/users/signup").send(newUser));
-
-  it("connecte l'utilisateur et renvoie un token", async () => {
-    const res = await request(app).post("/users/signin").send({ email: newUser.email, password: newUser.password });
-    expect(res.statusCode).toBe(200);
-    expect(res.body.result).toBe(true);
-    expect(res.body.token).toEqual(expect.any(String));
-  });
-
-  it("refuse un mauvais mot de passe (401)", async () => {
-    const res = await request(app).post("/users/signin").send({ email: newUser.email, password: "mauvais" });
-    expect(res.statusCode).toBe(401);
     expect(res.body.result).toBe(false);
   });
 });

@@ -11,6 +11,8 @@ const userSchema = mongoose.Schema({
   email: {
     type: String,
     unique: true,
+    lowercase: true, // enregistre toujours l'email en minuscules
+    trim: true, // retire les espaces avant/après
   },
 
   password: String,
