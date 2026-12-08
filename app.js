@@ -21,7 +21,7 @@ app.use(express.static(path.join(__dirname, "public")));
 
 app.use(fileUpload({ createParentPath: true })); // crée ./tmp automatiquement s'il n'existe pas
 
-app.use("/api/events", eventsRouter);
+app.use("/events", eventsRouter);
 app.use("/", indexRouter);
 app.use("/users", usersRouter);
 app.use("/api/upload", uploadRouter);
