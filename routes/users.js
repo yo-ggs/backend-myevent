@@ -118,6 +118,19 @@ router.post("/resend-email", async (req, res) => {
   user.verificationToken = uid2(32);
   await user.save();
 
+  const { error: emailError } = await sendVerificationEmail(
+    user.email,
+    user.verificationToken,
+  );
+  if (emailError) {
+    console.error("Erreur renvoi e-mail de vérification :", emailError);
+    return res
+      .status(500)
+      .json({ result: false, error: "L'e-mail n'a pas pu être envoyé." });
+  }
+  return res.json({ result: true });
+});
+
 /* Se connecter */
 router.post('/signin', async (req, res) => {
   // 1. Champs obligatoires (req.body peut être undefined avec Express 5 si aucun corps n'est envoyé)
