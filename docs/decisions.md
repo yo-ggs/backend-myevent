@@ -26,9 +26,17 @@ Les choix qui ne sont pas évidents en lisant le code, et pourquoi on les a fait
 
 ## Index `unique` + `sparse` sur les champs facultatifs
 
-- **Contexte** : `token`, `googleId` et `inviteToken` doivent être uniques, mais certains documents n'en ont pas.
+- **Contexte** : `token` et `inviteToken` doivent être uniques, mais certains documents n'en ont pas.
 - **Décision** : `unique: true, sparse: true`.
 - **Conséquence** : sans `sparse`, deux documents sans valeur seraient vus comme deux doublons (`null`) et le second serait refusé.
+
+## Pas de connexion Google
+
+- **Contexte** : une connexion « Continuer avec Google » était prévue (champ `users.googleId`, variable `GOOGLE_CLIENT_ID`).
+- **Décision** : abandonnée le 07/12. L'app mobile tourne uniquement dans Expo Go, où la connexion Google ne fonctionne plus de façon fiable (détails dans la doc du frontend, `docs/decisions.md`). Connexion par email + mot de passe uniquement.
+- **Conséquences** :
+  - `GOOGLE_CLIENT_ID` est retiré de `.env.example` ;
+  - le champ `googleId` est encore dans `models/users.js` : à retirer par la personne responsable du modèle `users`.
 
 ## Publications : une collection, trois types
 

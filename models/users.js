@@ -1,7 +1,7 @@
-const mongoose = require('mongoose');
+const mongoose = require("mongoose");
 
 // Sous-document Media partagé (fichier sur Cloudinary)
-const mediaSchema = require('./media');
+const mediaSchema = require("./media");
 
 // Schéma User
 const userSchema = mongoose.Schema({
@@ -52,6 +52,6 @@ const userSchema = mongoose.Schema({
 });
 
 // Création du modèle
-const User = mongoose.model('users', userSchema);
+const User = mongoose.model("users", userSchema);
 
 module.exports = User;

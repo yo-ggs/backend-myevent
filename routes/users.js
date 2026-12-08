@@ -1,25 +1,25 @@
-const express = require('express');
-const bcrypt = require('bcrypt');
-const uid2 = require('uid2');
-const uniqid = require('uniqid');
-const fs = require('fs');
+const express = require("express");
+const bcrypt = require("bcrypt");
+const uid2 = require("uid2");
+const uniqid = require("uniqid");
+const fs = require("fs");
 
-
-
-const User = require('../models/users');
-const cloudinary = require('../config/cloudinary');
+const User = require("../models/users");
+const cloudinary = require("../config/cloudinary");
+const sendVerificationEmail = require("../modules/sendVerificationEmail");
+const getUserFromHeaders = require("../modules/auth");
 
 const router = express.Router();
 
 /* Créer son compte */
-router.post('/signup', async (req, res) => {
+router.post("/signup", async (req, res) => {
   //recup et verif des champsenvoyés
-const { firstname, lastname, email, password } = req.body ?? {};
- const photo = req.files?.photo;
-  if (!firstname || !lastname || !email || !password || !photo) {
+  const { firstname, lastname, email, password } = req.body ?? {};
+  const photo = req.files?.photo;
+  if (!firstname || !lastname || !email || !password) {
     return res.status(400).json({
       result: false,
-      error: 'Tous les champs sont obligatoires.',
+      error: "Tous les champs sont obligatoires.",
     });
   }
   //verif si email deja utilisé
@@ -28,44 +28,95 @@ const { firstname, lastname, email, password } = req.body ?? {};
     //409 permet d'informer que le compte entre en conflit car email existe déjà
     return res.status(409).json({
       result: false,
-      error: 'Cet email est déjà utilisé.',
+      error: "Cet email est déjà utilisé.",
     });
   }
   //hasher le mdp+genere le token
   const hash = bcrypt.hashSync(password, 10);
   const token = uid2(32);
-  //enregistrer la photo en temporaire,envoyer puis suppr la copie locale
-  const photoPath = `./tmp/${uniqid()}.jpg`;
-  await photo.mv(photoPath);
-  
-  const image = await cloudinary.uploader.upload(photoPath);
-  //supprime la copie locale 
-  fs.unlinkSync(photoPath);
-  const avatar = {
-    url: image.secure_url,
-    publicId: image.public_id,
-  };
+  const verificationToken = uid2(32);
+
+  //si une photo est envoyée : l'enregistrer en temporaire, l'envoyer puis suppr la copie locale
+  let avatar;
+  if (photo) {
+    const photoPath = `./tmp/${uniqid()}.jpg`;
+    await photo.mv(photoPath);
+
+    const image = await cloudinary.uploader.upload(photoPath);
+    //supprime la copie locale
+    fs.unlinkSync(photoPath);
+    avatar = {
+      url: image.secure_url,
+      publicId: image.public_id,
+    };
+  }
   //enr compte dans mongodb
   const newUser = new User({
-    firstname, lastname, email, password: hash,
+    firstname,
+    lastname,
+    email,
+    password: hash,
     token,
+    verificationToken,
     avatar,
   });
-await newUser.save();
-//retourne champs utiles au frontet au token
-return res.status(201).json({
-  result: true,
-  user: {
-    id: newUser.id,
-    firstname: newUser.firstname,
-    lastname: newUser.lastname,
-    email: newUser.email,
-    avatar: newUser.avatar,
-  },
-  token,
-});
+  await newUser.save();
+  //envoie l'e-mail avec le lien de validation
+  const { error: emailError } = await sendVerificationEmail(
+    email,
+    verificationToken,
+  );
+  if (emailError) {
+    console.error("Erreur envoi e-mail de vérification :", emailError);
+  }
+  //retourne champs utiles au frontet au token
+  return res.status(201).json({
+    result: true,
+    user: {
+      id: newUser.id,
+      firstname: newUser.firstname,
+      lastname: newUser.lastname,
+      email: newUser.email,
+      avatar: newUser.avatar,
+    },
+    token,
+  });
 });
 
+/* Valider son adresse e-mail (lien reçu par e-mail) */
+router.get("/verify/:token", async (req, res) => {
+  //cherche le user qui possède ce token de vérification
+  const user = await User.findOne({ verificationToken: req.params.token });
+  if (!user) {
+    //token inconnu, ou déjà utilisé
+    return res.status(400).json({
+      result: false,
+      error: "Lien de validation invalide ou déjà utilisé.",
+    });
+  }
+  //valide le compte et supprime le token pour qu'il ne serve qu'une fois
+  user.isVerified = true;
+  user.verificationToken = undefined;
+  await user.save();
+
+  return res.json({ result: true, message: "Adresse e-mail validée." });
+});
+
+/* Renvoyer l'e-mail de validation (nouveau token) */
+router.post("/resend-email", async (req, res) => {
+  //retrouve le user connecté grâce au header Authorization: Bearer <token>
+  const user = await getUserFromHeaders(req.headers);
+  if (!user) {
+    return res.status(401).json({ result: false, error: "Non connecté." });
+  }
+  if (user.isVerified) {
+    return res
+      .status(400)
+      .json({ result: false, error: "Adresse e-mail déjà validée." });
+  }
+  //nouveau token : l'ancien lien ne fonctionne plus
+  user.verificationToken = uid2(32);
+  await user.save();
 
 /* Se connecter */
 router.post('/signin', async (req, res) => {

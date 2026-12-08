@@ -19,16 +19,21 @@ const newUser = {
 };
 
 beforeAll(() => User.init()); // construit l'index unique sur email
-beforeEach(clearDatabase);
+beforeEach(async () => {
+  await clearDatabase();
+  sendVerificationEmail.mockClear(); // remet à zéro le compteur d'appels entre deux tests
+});
 afterAll(closeDatabase);
 
 describe('POST /users/signup', () => {
   it('crée le compte et renvoie un token', async () => {
     const res = await request(app).post('/users/signup').send(newUser);
 
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode).toBe(201);
     expect(res.body.result).toBe(true);
     expect(res.body.token).toEqual(expect.any(String));
+    expect(res.body.user).toMatchObject({ firstname: "Alice", lastname: "Martin", email: newUser.email });
+    expect(res.body.user.avatar).toBeUndefined(); // la photo est facultative
 
     const user = await User.findOne({ email: newUser.email });
     expect(user.password).not.toBe(newUser.password); // le mot de passe est hashé

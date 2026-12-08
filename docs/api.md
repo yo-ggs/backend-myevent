@@ -13,6 +13,7 @@ URL de base en local : `http://localhost:3000`
 | Code | Signification |
 |---|---|
 | 200 | OK |
+| 201 | Ressource créée |
 | 400 | Requête invalide (champ manquant, mauvais format…) |
 | 401 | Non connecté ou token invalide |
 | 403 | Connecté, mais pas le droit (ex. un `guest` qui modifie un event) |
@@ -23,7 +24,9 @@ URL de base en local : `http://localhost:3000`
 
 | Méthode | Route | Description | Protégée | État |
 |---|---|---|---|---|
-| POST | `/users/signup` | Créer un compte | Non | 🔴 à coder (test prêt) |
+| POST | `/users/signup` | Créer un compte et envoyer l'e-mail de validation | Non | ✅ |
+| GET | `/users/verify/:token` | Valider son adresse e-mail (lien reçu par e-mail) | Non | ✅ |
+| POST | `/users/resend-email` | Renvoyer l'e-mail de validation (nouveau lien) | Oui | ✅ |
 | POST | `/users/signin` | Se connecter | Non | 🔴 à coder (test prêt) |
 | POST | `/events` | Créer un event | Oui | 🔴 à coder (test prêt) |
 | POST | `/events/:eventId/join` | Rejoindre un event public | Oui | 🔴 à coder (test prêt) |
@@ -40,22 +43,88 @@ URL de base en local : `http://localhost:3000`
 
 ### POST /users/signup
 
-Crée un compte. Le mot de passe est hashé avant d'être enregistré, et un token est généré.
+Crée un compte. Le mot de passe est hashé avant d'être enregistré et un token de connexion est généré. Si une photo est envoyée, elle est stockée sur Cloudinary comme avatar.
 
-**Body** (JSON) : `firstname`, `lastname`, `email`, `password` (tous obligatoires)
+Un `verificationToken` est aussi généré, puis un e-mail contenant le lien de validation (`BACKEND_URL/users/verify/<verificationToken>`) est envoyé via Resend. Le compte est créé avec `isVerified: false`. Si l'envoi de l'e-mail échoue, l'erreur est loggée côté serveur, mais l'inscription réussit quand même.
+
+**Body** (`multipart/form-data`, ou JSON / form-urlencoded si aucune photo n'est envoyée)
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `firstname` | String | oui | Prénom |
+| `lastname` | String | oui | Nom |
+| `email` | String | oui | Adresse e-mail (unique) |
+| `password` | String | oui | Mot de passe en clair, hashé par le serveur |
+| `photo` | Fichier | non | Image d'avatar (envoyée sur Cloudinary) |
+
+**Réponse 201**
+
+```json
+{
+  "result": true,
+  "user": {
+    "id": "665f...",
+    "firstname": "Alice",
+    "lastname": "Martin",
+    "email": "alice@test.fr",
+    "avatar": { "url": "https://res.cloudinary.com/...", "publicId": "abc123" }
+  },
+  "token": "x8Gk2...32 caractères"
+}
+```
+
+`user.avatar` est absent si aucune photo n'a été envoyée : le front affiche alors un avatar par défaut. Le `verificationToken` n'est jamais renvoyé (il n'est transmis que par e-mail).
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 400 | `{ "result": false, "error": "Tous les champs sont obligatoires." }` | `firstname`, `lastname`, `email` ou `password` manquant |
+| 409 | `{ "result": false, "error": "Cet email est déjà utilisé." }` | Email déjà utilisé |
+
+> En développement, l'e-mail part de `onboarding@resend.dev` : Resend ne le délivre qu'à l'adresse du compte Resend tant qu'aucun domaine n'est vérifié.
+
+### GET /users/verify/:token
+
+Valide l'adresse e-mail. C'est la route ouverte par le lien reçu par e-mail : elle passe `isVerified` à `true` et supprime le `verificationToken`, ce qui rend le lien à usage unique.
+
+**Protégée** : non
+
+**Paramètre d'URL** : `token`, le `verificationToken` reçu par e-mail (différent du token de connexion)
 
 **Réponse 200**
 
 ```json
-{ "result": true, "token": "x8Gk2...32 caractères" }
+{ "result": true, "message": "Adresse e-mail validée." }
 ```
 
 **Erreurs**
 
-| Code | Cas |
-|---|---|
-| 400 | Un champ manquant |
-| 409 | Email déjà utilisé |
+| Code | Body | Cas |
+|---|---|---|
+| 400 | `{ "result": false, "error": "Lien de validation invalide ou déjà utilisé." }` | Token inconnu, ou lien déjà utilisé |
+
+### POST /users/resend-email
+
+Renvoie l'e-mail de validation (bouton « Renvoyer l'email » de l'écran 01b2). Un nouveau `verificationToken` est généré : il remplace l'ancien, donc le lien du premier e-mail ne fonctionne plus.
+
+**Protégée** : oui (`Authorization: Bearer <token>`, le token de connexion renvoyé par le signup)
+
+**Body** : aucun
+
+**Réponse 200**
+
+```json
+{ "result": true }
+```
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 400 | `{ "result": false, "error": "Adresse e-mail déjà validée." }` | Le compte est déjà validé |
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+| 500 | `{ "result": false, "error": "L'e-mail n'a pas pu être envoyé." }` | Resend a refusé l'envoi (détail dans les logs du serveur) |
 
 ### POST /users/signin
 
