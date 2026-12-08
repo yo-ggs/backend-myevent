@@ -8,9 +8,8 @@ var indexRouter = require("./routes/index");
 var usersRouter = require("./routes/users");
 
 const fileUpload = require("express-fileupload");
-
 var app = express();
-
+const eventsRouter = require('./routes/events');
 const cors = require("cors");
 app.use(cors());
 
@@ -22,6 +21,7 @@ app.use(express.static(path.join(__dirname, "public")));
 
 app.use(fileUpload({ createParentPath: true })); // crée ./tmp automatiquement s'il n'existe pas
 
+app.use("/api/events", eventsRouter);
 app.use("/", indexRouter);
 app.use("/users", usersRouter);
 app.use("/api/upload", uploadRouter);
