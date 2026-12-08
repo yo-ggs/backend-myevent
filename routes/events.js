@@ -3,9 +3,13 @@ const fs = require('node:fs/promises');
 const uid2 = require('uid2');
 const uniqid = require('uniqid');
 
+const mongoose = require('mongoose');
+
 const getUserFromHeaders = require('../modules/auth');
 const Event = require('../models/events');
 const Participant = require('../models/participants');
+const Notification = require('../models/notifications');
+const User = require('../models/users');
 const cloudinary = require('../config/cloudinary');
 
 const router = express.Router();
@@ -190,6 +194,87 @@ router.post('/', async (req, res) => {
 
   // 6. Répondre 201 une fois l’événement et le participant enregistrés.
   return res.status(201).json({ result: true, event });
+});
+
+// Rôles qui ont le droit d'inviter (et de modifier l'event)
+const ROLES_QUI_GERENT = ['organiser', 'admin', 'editor'];
+
+/* Inviter des users : crée leurs lignes participants (status = invited) et leur envoie une notification.
+   Le routeur est monté sur /events dans app.js : ce chemin donne donc POST /events/:id/invite */
+router.post('/:id/invite', async (req, res) => {
+  try {
+    // 1. Qui fait la demande ? (header Authorization: Bearer <token>)
+    const inviter = await getUserFromHeaders(req.headers);
+    if (!inviter) {
+      return res.status(401).json({ result: false, error: 'Non connecté.' });
+    }
+
+    // 2. L'event existe-t-il ? (isValidObjectId évite un crash si l'id est mal formé)
+    const eventId = req.params.id;
+    const event = mongoose.isValidObjectId(eventId) ? await Event.findById(eventId) : null;
+    if (!event) {
+      return res.status(404).json({ result: false, error: 'Event introuvable.' });
+    }
+
+    // 3. L'inviteur a-t-il le droit ? On cherche SA ligne dans participants pour cet event.
+    // status "accepted" : un éditeur ou un admin doit d'abord avoir accepté son rôle avant de pouvoir agir
+    const inviterParticipation = await Participant.findOne({
+      event: event._id,
+      user: inviter._id,
+      status: 'accepted',
+    });
+    if (!inviterParticipation || !ROLES_QUI_GERENT.includes(inviterParticipation.role)) {
+      return res.status(403).json({
+        result: false,
+        error: "Seuls l'organisateur, les admins et les éditeurs peuvent inviter.",
+      });
+    }
+
+    // 4. La liste des users à inviter : un tableau d'ids, non vide
+    const { userIds } = req.body ?? {};
+    if (!Array.isArray(userIds) || userIds.length === 0) {
+      return res.status(400).json({ result: false, error: "userIds doit être un tableau d'ids non vide." });
+    }
+
+    // On garde les ids valides, sans doublon, et sans l'inviteur lui-même
+    const idsDemandes = [...new Set(userIds.map(String))].filter(
+      (id) => mongoose.isValidObjectId(id) && id !== String(inviter._id),
+    );
+
+    // On ne garde que les users qui existent vraiment en base
+    const usersTrouves = await User.find({ _id: { $in: idsDemandes } }).select('_id');
+    const idsExistants = usersTrouves.map((user) => String(user._id));
+
+    // 5. On retire ceux qui ont déjà une ligne participants pour cet event (invité, accepté ou refusé)
+    const dejaLa = await Participant.find({ event: event._id, user: { $in: idsExistants } }).select('user');
+    const alreadyParticipants = dejaLa.map((participant) => String(participant.user));
+    const aInviter = idsExistants.filter((id) => !alreadyParticipants.includes(id));
+
+    // 6. Création des lignes participants : invité, en attente de réponse
+    await Participant.insertMany(
+      aInviter.map((userId) => ({
+        event: event._id,
+        user: userId,
+        role: 'guest',
+        status: 'invited',
+        invitedBy: inviter._id,
+      })),
+    );
+
+    // 7. Une notification « invitation » pour chaque nouvel invité
+    await Notification.insertMany(
+      aInviter.map((userId) => ({
+        recipient: userId,
+        sender: inviter._id,
+        event: event._id,
+        type: 'invitation',
+      })),
+    );
+
+    return res.json({ result: true, invited: aInviter, alreadyParticipants });
+  } catch (error) {
+    return res.status(500).json({ result: false, error: error.message });
+  }
 });
 
 module.exports = router;
