@@ -29,7 +29,7 @@ URL de base en local : `http://localhost:3000`
 | POST | `/users/resend-email` | Renvoyer l'e-mail de validation (nouveau lien) | Oui | ✅ |
 | GET | `/users/me` | Infos du user connecté, dont `isVerified` | Oui | ✅ |
 | POST | `/users/signin` | Se connecter | Non | ✅ |
-| POST | `/events` | Créer un event | Oui | 🔴 à coder (test prêt) |
+| POST | `/events` | Créer un event | Oui | ✅ |
 | POST | `/events/:eventId/join` | Rejoindre un event public | Oui | 🔴 à coder (test prêt) |
 | POST | `/events/:eventId/invite` | Inviter des users (lignes participants + notifications) | Oui | ✅ |
 | POST | `/publications` | Publier dans un event | Oui | 🔴 à coder (test prêt) |
@@ -183,23 +183,38 @@ Le mot de passe et le `verificationToken` ne sont jamais renvoyés.
 
 ### POST /events
 
-Crée un event. L'utilisateur connecté en devient l'`organiser`, et une entrée `participants` est créée pour lui avec `role: "organiser"` et `status: "accepted"`.
+Crée un event. L'utilisateur connecté en devient l'`organiser`, et une entrée `participants` est créée pour lui avec `role: "organiser"` et `status: "accepted"`. Un `inviteToken` est généré. Pour un event sur place, la route cherche les coordonnées de l'adresse via l'API de géocodage `data.geopf.fr` et remplit `location` (GeoJSON).
 
 **Protégée** : oui (`Authorization: Bearer <token>`)
 
-**Body** (JSON) : les champs du modèle Event (`title`, `type`, `date`, `format`, `visibility`, `location`…). Ne pas envoyer `organiser` : il est déduit du token.
+**Body** (`multipart/form-data` si une couverture est envoyée, sinon JSON). Ne pas envoyer `organiser` : il est déduit du token.
 
-**Réponse 200**
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `title` | String | oui | Nom de l'event |
+| `date` | String (date ISO) | oui | Date et heure |
+| `type` | String | oui | `anniv`, `mariage`, `apero`, `concert` ou `autre` |
+| `format` | String | oui | `inPerson` ou `virtual` |
+| `visibility` | String | oui | `public` ou `private` |
+| `showGuestList` | Boolean (ou `"true"` / `"false"`) | oui | Afficher la liste des invités |
+| `address` | String | si `format = inPerson` | Adresse en texte, transformée en coordonnées par la route |
+| `onlineUrl` | String | si `format = virtual` | Lien de l'event en ligne |
+| `coverImage` | Fichier image | non | Couverture (envoyée sur Cloudinary) |
+
+**Réponse 201**
 
 ```json
-{ "result": true, "event": { "_id": "...", "title": "...", "organiser": "<id de l'utilisateur>", "...": "..." } }
+{ "result": true, "event": { "_id": "...", "title": "...", "organiser": "<id de l'utilisateur>", "location": { "address": "...", "city": "Paris", "type": "Point", "coordinates": [2.35, 48.85] }, "...": "..." } }
 ```
 
 **Erreurs**
 
 | Code | Cas |
 |---|---|
+| 400 | Champ obligatoire manquant ou invalide, adresse absente (sur place) ou introuvable, lien absent (en ligne), couverture qui n'est pas une seule image |
 | 401 | Non connecté |
+| 500 | Échec de l'enregistrement (l'event est alors supprimé) |
+| 502 | API de géocodage indisponible |
 
 ### POST /events/:eventId/join
 
