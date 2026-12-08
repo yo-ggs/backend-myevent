@@ -181,4 +181,25 @@ router.post('/signin', async (req, res) => {
   }
 });
 
+/* Infos du user connecté (utilisée par l'écran de validation pour savoir si isVerified est passé à true) */
+router.get("/me", async (req, res) => {
+  //retrouve le user connecté grâce au header Authorization: Bearer <token>
+  const user = await getUserFromHeaders(req.headers);
+  if (!user) {
+    return res.status(401).json({ result: false, error: "Non connecté." });
+  }
+  return res.json({
+    result: true,
+    user: {
+      id: user.id,
+      firstname: user.firstname,
+      lastname: user.lastname,
+      email: user.email,
+      avatar: user.avatar,
+      isVerified: user.isVerified,
+      onboardingDone: user.onboardingDone,
+    },
+  });
+});
+
 module.exports = router;

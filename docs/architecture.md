@@ -13,7 +13,7 @@ backend-myevent/
 │   └── media.js        Sous-schéma Media partagé par plusieurs modèles
 ├── modules/            Fonctions utilitaires réutilisées par les routes
 │   ├── auth.js         Retrouve l'utilisateur connecté à partir du header Authorization
-│   └── sendVerificationEmail.js  Envoie l'e-mail de validation via Resend (RESEND_API_KEY, BACKEND_URL)
+│   └── sendVerificationEmail.js  Envoie l'e-mail de validation via Nodemailer + Gmail (GMAIL_USER, GMAIL_APP_PASSWORD, BACKEND_URL)
 ├── routes/             Une route Express par ressource (voir api.md)
 ├── tests/              Tests Jest (voir testing.md)
 │   └── setup/          Démarrage de la base en mémoire et outils de test
