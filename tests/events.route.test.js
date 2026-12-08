@@ -6,6 +6,7 @@ assertTestDatabase();
 const app = require("../app");
 const Event = require("../models/events");
 const Participant = require("../models/participants");
+const Notification = require("../models/notifications");
 
 const newEvent = {
   title: "Apéro de fin de formation",
@@ -103,6 +104,143 @@ describe("POST /events/:eventId/join", () => {
     const res = await request(app).post(`/events/${event._id}/join`).set(auth);
 
     expect(res.statusCode).toBe(409);
+    expect(res.body.result).toBe(false);
+  });
+});
+
+describe("POST /events/:eventId/invite", () => {
+  // Crée un event et la ligne participants de son organisateur (comme le fera POST /events)
+  async function createEventWithOrganiser() {
+    const { user: organiser, auth } = await createLoggedUser("organiser");
+    const event = await Event.create({ ...newEvent, organiser: organiser._id });
+    await Participant.create({ event: event._id, user: organiser._id, role: "organiser", status: "accepted" });
+    return { event, organiser, auth };
+  }
+
+  it("l'organisateur invite des users : lignes participants « invited » + notifications", async () => {
+    const { event, organiser, auth } = await createEventWithOrganiser();
+    const { user: bob } = await createLoggedUser("bob");
+    const { user: chloe } = await createLoggedUser("chloe");
+
+    const res = await request(app)
+      .post(`/events/${event._id}/invite`)
+      .set(auth)
+      .send({ userIds: [bob._id, chloe._id] });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.result).toBe(true);
+    expect(res.body.invited).toHaveLength(2);
+
+    const invitedBob = await Participant.findOne({ event: event._id, user: bob._id });
+    expect(invitedBob).toMatchObject({ role: "guest", status: "invited" });
+    expect(String(invitedBob.invitedBy)).toBe(String(organiser._id));
+
+    const notifications = await Notification.find({ event: event._id, type: "invitation" });
+    expect(notifications).toHaveLength(2);
+    expect(String(notifications[0].sender)).toBe(String(organiser._id));
+  });
+
+  it("un éditeur peut aussi inviter", async () => {
+    const { event } = await createEventWithOrganiser();
+    const { user: editor, auth } = await createLoggedUser("editor");
+    await Participant.create({ event: event._id, user: editor._id, role: "editor", status: "accepted" });
+    const { user: bob } = await createLoggedUser("bob");
+
+    const res = await request(app).post(`/events/${event._id}/invite`).set(auth).send({ userIds: [bob._id] });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.invited).toHaveLength(1);
+  });
+
+  it("refuse un invité (guest) qui veut inviter (403)", async () => {
+    const { event } = await createEventWithOrganiser();
+    const { user: guest, auth } = await createLoggedUser("guest");
+    await Participant.create({ event: event._id, user: guest._id, role: "guest", status: "accepted" });
+    const { user: bob } = await createLoggedUser("bob");
+
+    const res = await request(app).post(`/events/${event._id}/invite`).set(auth).send({ userIds: [bob._id] });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body.result).toBe(false);
+    expect(await Participant.findOne({ event: event._id, user: bob._id })).toBeNull();
+  });
+
+  it("un admin peut aussi inviter", async () => {
+    const { event } = await createEventWithOrganiser();
+    const { user: admin, auth } = await createLoggedUser("admin");
+    await Participant.create({ event: event._id, user: admin._id, role: "admin", status: "accepted" });
+    const { user: bob } = await createLoggedUser("bob");
+
+    const res = await request(app).post(`/events/${event._id}/invite`).set(auth).send({ userIds: [bob._id] });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.invited).toHaveLength(1);
+  });
+
+  it("refuse un éditeur qui n'a pas encore accepté l'invitation (403)", async () => {
+    const { event } = await createEventWithOrganiser();
+    const { user: editor, auth } = await createLoggedUser("editor");
+    await Participant.create({ event: event._id, user: editor._id, role: "editor", status: "invited" });
+    const { user: bob } = await createLoggedUser("bob");
+
+    const res = await request(app).post(`/events/${event._id}/invite`).set(auth).send({ userIds: [bob._id] });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body.result).toBe(false);
+    expect(await Participant.findOne({ event: event._id, user: bob._id })).toBeNull();
+  });
+
+  it("refuse un user connecté qui ne participe pas à l'event (403)", async () => {
+    const { event } = await createEventWithOrganiser();
+    const { auth } = await createLoggedUser("intrus");
+    const { user: bob } = await createLoggedUser("bob");
+
+    const res = await request(app).post(`/events/${event._id}/invite`).set(auth).send({ userIds: [bob._id] });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body.result).toBe(false);
+    expect(await Participant.findOne({ event: event._id, user: bob._id })).toBeNull();
+  });
+
+  it("n'invite pas deux fois le même user (pas de doublon)", async () => {
+    const { event, auth } = await createEventWithOrganiser();
+    const { user: bob } = await createLoggedUser("bob");
+
+    await request(app).post(`/events/${event._id}/invite`).set(auth).send({ userIds: [bob._id] });
+    const res = await request(app).post(`/events/${event._id}/invite`).set(auth).send({ userIds: [bob._id] });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.invited).toHaveLength(0);
+    expect(res.body.alreadyParticipants).toEqual([String(bob._id)]);
+    expect(await Participant.countDocuments({ event: event._id, user: bob._id })).toBe(1);
+    expect(await Notification.countDocuments({ recipient: bob._id })).toBe(1);
+  });
+
+  it("refuse une liste vide ou absente (400)", async () => {
+    const { event, auth } = await createEventWithOrganiser();
+
+    const res = await request(app).post(`/events/${event._id}/invite`).set(auth).send({ userIds: [] });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.result).toBe(false);
+  });
+
+  it("renvoie 404 si l'event n'existe pas", async () => {
+    const { auth } = await createLoggedUser("organiser");
+    const { user: bob } = await createLoggedUser("bob");
+
+    const res = await request(app).post("/events/665f00000000000000000000/invite").set(auth).send({ userIds: [bob._id] });
+
+    expect(res.statusCode).toBe(404);
+    expect(res.body.result).toBe(false);
+  });
+
+  it("refuse un utilisateur non connecté (401)", async () => {
+    const { event } = await createEventWithOrganiser();
+
+    const res = await request(app).post(`/events/${event._id}/invite`).send({ userIds: [] });
+
+    expect(res.statusCode).toBe(401);
     expect(res.body.result).toBe(false);
   });
 });

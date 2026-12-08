@@ -31,6 +31,7 @@ URL de base en local : `http://localhost:3000`
 | POST | `/users/signin` | Se connecter | Non | ✅ |
 | POST | `/events` | Créer un event | Oui | ✅ |
 | POST | `/events/:eventId/join` | Rejoindre un event public | Oui | 🔴 à coder (test prêt) |
+| POST | `/events/:eventId/invite` | Inviter des users (lignes participants + notifications) | Oui | ✅ |
 | POST | `/publications` | Publier dans un event | Oui | 🔴 à coder (test prêt) |
 | POST | `/api/upload` | Envoyer une image ou une vidéo sur Cloudinary | Non | ✅ |
 
@@ -233,6 +234,35 @@ L'utilisateur connecté rejoint un event public : une entrée `participants` est
 |---|---|
 | 401 | Non connecté |
 | 409 | Déjà participant de cet event |
+
+### POST /events/:eventId/invite
+
+Invite des users à un event (écran 04c). Pour chaque nouvel invité, une ligne `participants` est créée avec `role: "guest"`, `status: "invited"` et `invitedBy` (l'utilisateur connecté), ainsi qu'une notification `invitation`. Seuls l'`organiser`, les `admin` et les `editor` de l'event peuvent inviter, et seulement si leur ligne `participants` est en `status: "accepted"` (un éditeur qui n'a pas encore accepté son rôle ne peut rien faire).
+
+Les ids en double, l'inviteur lui-même et les users introuvables sont ignorés. Les users qui ont déjà une ligne `participants` pour cet event (quel que soit leur `status`) ne sont pas réinvités : ils sont renvoyés dans `alreadyParticipants`.
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Body** (JSON)
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `userIds` | ObjectId[] | oui | Ids des users à inviter (tableau non vide) |
+
+**Réponse 200**
+
+```json
+{ "result": true, "invited": ["<id>", "<id>"], "alreadyParticipants": ["<id>"] }
+```
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 400 | `{ "result": false, "error": "userIds doit être un tableau d'ids non vide." }` | `userIds` absent, vide ou pas un tableau |
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+| 403 | `{ "result": false, "error": "Seuls l'organisateur, les admins et les éditeurs peuvent inviter." }` | Connecté, mais `guest`, pas participant de l'event, ou rôle pas encore accepté |
+| 404 | `{ "result": false, "error": "Event introuvable." }` | Id d'event inconnu ou mal formé |
 
 ---
 
