@@ -29,6 +29,7 @@ URL de base en local : `http://localhost:3000`
 | POST | `/users/resend-email` | Renvoyer l'e-mail de validation (nouveau lien) | Oui | ✅ |
 | GET | `/users/me` | Infos du user connecté, dont `isVerified` | Oui | ✅ |
 | POST | `/users/signin` | Se connecter | Non | ✅ |
+| GET | `/users/search` | Chercher des users par prénom ou nom (écran Inviter) | Oui | ✅ |
 | POST | `/events` | Créer un event | Oui | ✅ |
 | POST | `/events/:eventId/join` | Rejoindre un event public | Oui | 🔴 à coder (test prêt) |
 | POST | `/events/:eventId/invite` | Inviter des users (lignes participants + notifications) | Oui | ✅ |
@@ -152,6 +153,37 @@ Renvoie les infos du user connecté. Utilisée par l'écran « Validation e-mail
 ```
 
 Le mot de passe et le `verificationToken` ne sont jamais renvoyés.
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+
+### GET /users/search
+
+Cherche des users par prénom ou nom (écran 04c « Inviter »). Dès la 1ʳᵉ lettre, chaque mot tapé doit être le **début** du prénom ou du nom (« bob ma » trouve Bob Martin, « pierre » trouve Jean-Pierre). Les accents et la casse sont ignorés. Le user connecté n'apparaît jamais. Résultats triés par prénom puis nom, **10 au maximum**.
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Query**
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `q` | string | non | Texte tapé. Vide ou absent → `users: []` |
+
+**Réponse 200**
+
+```json
+{
+  "result": true,
+  "users": [
+    { "_id": "665f...", "firstname": "Bob", "lastname": "Martin", "avatar": { "url": "https://res.cloudinary.com/..." } }
+  ]
+}
+```
+
+L'e-mail, le mot de passe et le token ne sont jamais renvoyés.
 
 **Erreurs**
 
