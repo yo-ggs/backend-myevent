@@ -363,4 +363,45 @@ router.put('/:id/participation', async (req, res) => {
   }
 });
 
+//En tant qu'utilisateur je peux voir ma page d'accueil
+router.get('/me', async (req, res) => {
+  const user = await getUserFromHeaders(req.headers);
+
+  if (!user) {
+    return res.status(401).json({
+      result: false,
+      error: 'Tu dois être connecté pour consulter tes événements.',
+    });
+  }
+
+  // Retrouver les événements où ma participation est acceptée.
+  const participations = await Participant.find({
+    user: user._id,
+    status: 'accepted',
+  })
+    .select('event')
+    .populate({
+      path: 'event',
+      select: 'title date format location onlineUrl organiser',
+      populate: {
+        path: 'organiser',
+        select: 'firstname lastname',
+      },
+    })
+    .lean();
+
+  // Après populate, la date se trouve dans chaque événement.
+  // Une référence à un événement supprimé peut donner event: null.
+  const events = participations
+    .map(({ event }) => event)
+    .filter((event) => event != null)
+    .sort((a, b) => {
+      const firstDate = a.date?.getTime() ?? Infinity;
+      const secondDate = b.date?.getTime() ?? Infinity;
+      return firstDate - secondDate;
+    });
+
+  return res.json({ result: true, events });
+});
+
 module.exports = router;
