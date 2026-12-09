@@ -1,39 +1,39 @@
 // Inscription, validation de l'e-mail et connexion (contrat : docs/api.md)
-const request = require("supertest");
-const bcrypt = require("bcrypt");
+const request = require('supertest');
+const bcrypt = require('bcrypt');
 const {
   assertTestDatabase,
   clearDatabase,
   closeDatabase,
   createLoggedUser,
-} = require("./setup/db");
+} = require('./setup/db');
 
 // L'envoi d'e-mail est remplacé par une fausse version : aucun vrai e-mail ne part pendant les tests
-jest.mock("../modules/sendVerificationEmail", () =>
-  jest.fn().mockResolvedValue({ data: { id: "email-test" }, error: null }),
+jest.mock('../modules/sendVerificationEmail', () =>
+  jest.fn().mockResolvedValue({ data: { id: 'email-test' }, error: null }),
 );
 
 // Cloudinary est remplacé par une fausse version : aucune vraie photo n'est envoyée
-jest.mock("../config/cloudinary", () => ({
+jest.mock('../config/cloudinary', () => ({
   uploader: {
     upload: jest.fn().mockResolvedValue({
-      secure_url: "https://res.cloudinary.com/demo/avatar.jpg",
-      public_id: "myevent/tests/avatar",
+      secure_url: 'https://res.cloudinary.com/demo/avatar.jpg',
+      public_id: 'myevent/tests/avatar',
     }),
   },
 }));
 
 assertTestDatabase();
-require("../models/connection"); // la connexion est ouverte par bin/www, que les tests ne lancent pas
-const app = require("../app");
-const User = require("../models/users");
-const sendVerificationEmail = require("../modules/sendVerificationEmail");
+require('../models/connection'); // la connexion est ouverte par bin/www, que les tests ne lancent pas
+const app = require('../app');
+const User = require('../models/users');
+const sendVerificationEmail = require('../modules/sendVerificationEmail');
 
 const newUser = {
-  firstname: "Alice",
-  lastname: "Martin",
-  email: "alice@test.fr",
-  password: "motdepasse",
+  firstname: 'Alice',
+  lastname: 'Martin',
+  email: 'alice@test.fr',
+  password: 'motdepasse',
 };
 
 beforeAll(() => User.init()); // construit l'index unique sur email
@@ -43,16 +43,16 @@ beforeEach(async () => {
 });
 afterAll(closeDatabase);
 
-describe("POST /users/signup", () => {
-  it("crée le compte sans photo et renvoie un token", async () => {
-    const res = await request(app).post("/users/signup").send(newUser);
+describe('POST /users/signup', () => {
+  it('crée le compte sans photo et renvoie un token', async () => {
+    const res = await request(app).post('/users/signup').send(newUser);
 
     expect(res.statusCode).toBe(201);
     expect(res.body.result).toBe(true);
     expect(res.body.token).toEqual(expect.any(String));
     expect(res.body.user).toMatchObject({
-      firstname: "Alice",
-      lastname: "Martin",
+      firstname: 'Alice',
+      lastname: 'Martin',
       email: newUser.email,
     });
     expect(res.body.user.avatar).toBeUndefined(); // la photo est facultative
@@ -61,69 +61,64 @@ describe("POST /users/signup", () => {
     expect(user.password).not.toBe(newUser.password); // le mot de passe est hashé
   });
 
-  it("crée le compte avec une photo envoyée sur Cloudinary", async () => {
+  it('crée le compte avec une photo envoyée sur Cloudinary', async () => {
     const res = await request(app)
-      .post("/users/signup")
+      .post('/users/signup')
       .field(newUser)
-      .attach("photo", Buffer.from("fake-image"), {
-        filename: "avatar.jpg",
-        contentType: "image/jpeg",
+      .attach('photo', Buffer.from('fake-image'), {
+        filename: 'avatar.jpg',
+        contentType: 'image/jpeg',
       });
 
     expect(res.statusCode).toBe(201);
     expect(res.body.user.avatar).toMatchObject({
-      url: "https://res.cloudinary.com/demo/avatar.jpg",
-      publicId: "myevent/tests/avatar",
+      url: 'https://res.cloudinary.com/demo/avatar.jpg',
+      publicId: 'myevent/tests/avatar',
     });
   });
 
   it("crée un compte non validé et envoie l'e-mail avec le token de vérification", async () => {
-    const res = await request(app).post("/users/signup").send(newUser);
+    const res = await request(app).post('/users/signup').send(newUser);
 
     const user = await User.findOne({ email: newUser.email });
     expect(user.isVerified).toBe(false);
     expect(user.verificationToken).toEqual(expect.any(String));
     expect(user.verificationToken).not.toBe(user.token); // différent du token de connexion
 
-    expect(sendVerificationEmail).toHaveBeenCalledWith(
-      newUser.email,
-      user.verificationToken,
-    );
+    expect(sendVerificationEmail).toHaveBeenCalledWith(newUser.email, user.verificationToken);
     expect(JSON.stringify(res.body)).not.toContain(user.verificationToken); // jamais renvoyé au front
   });
 
   it("crée quand même le compte si l'e-mail ne part pas", async () => {
     sendVerificationEmail.mockResolvedValueOnce({
       data: null,
-      error: { message: "Resend indisponible" },
+      error: { message: 'Resend indisponible' },
     });
-    jest.spyOn(console, "error").mockImplementationOnce(() => {}); // évite l'erreur attendue dans la sortie
+    jest.spyOn(console, 'error').mockImplementationOnce(() => {}); // évite l'erreur attendue dans la sortie
 
-    const res = await request(app).post("/users/signup").send(newUser);
+    const res = await request(app).post('/users/signup').send(newUser);
 
     expect(res.statusCode).toBe(201);
     expect(await User.findOne({ email: newUser.email })).not.toBeNull();
   });
 
-  it("refuse un champ manquant (400)", async () => {
-    const res = await request(app)
-      .post("/users/signup")
-      .send({ email: "alice@test.fr" });
+  it('refuse un champ manquant (400)', async () => {
+    const res = await request(app).post('/users/signup').send({ email: 'alice@test.fr' });
     expect(res.statusCode).toBe(400);
     expect(res.body.result).toBe(false);
   });
 
-  it("refuse un email déjà utilisé (409)", async () => {
-    await request(app).post("/users/signup").send(newUser);
-    const res = await request(app).post("/users/signup").send(newUser);
+  it('refuse un email déjà utilisé (409)', async () => {
+    await request(app).post('/users/signup').send(newUser);
+    const res = await request(app).post('/users/signup').send(newUser);
     expect(res.statusCode).toBe(409);
     expect(res.body.result).toBe(false);
   });
 });
 
-describe("GET /users/verify/:token", () => {
-  it("valide le compte avec le bon token et supprime le token", async () => {
-    await request(app).post("/users/signup").send(newUser);
+describe('GET /users/verify/:token', () => {
+  it('valide le compte avec le bon token et supprime le token', async () => {
+    await request(app).post('/users/signup').send(newUser);
     const { verificationToken } = await User.findOne({ email: newUser.email });
 
     const res = await request(app).get(`/users/verify/${verificationToken}`);
@@ -135,14 +130,14 @@ describe("GET /users/verify/:token", () => {
     expect(user.verificationToken).toBeUndefined();
   });
 
-  it("refuse un token inconnu (400)", async () => {
-    const res = await request(app).get("/users/verify/token-inconnu");
+  it('refuse un token inconnu (400)', async () => {
+    const res = await request(app).get('/users/verify/token-inconnu');
     expect(res.statusCode).toBe(400);
     expect(res.body.result).toBe(false);
   });
 
-  it("refuse un lien déjà utilisé (400)", async () => {
-    await request(app).post("/users/signup").send(newUser);
+  it('refuse un lien déjà utilisé (400)', async () => {
+    await request(app).post('/users/signup').send(newUser);
     const { verificationToken } = await User.findOne({ email: newUser.email });
     await request(app).get(`/users/verify/${verificationToken}`);
 
@@ -153,46 +148,40 @@ describe("GET /users/verify/:token", () => {
   });
 });
 
-describe("POST /users/resend-email", () => {
+describe('POST /users/resend-email', () => {
   it("génère un nouveau token qui remplace l'ancien et renvoie l'e-mail", async () => {
     const { user, auth } = await createLoggedUser();
-    user.verificationToken = "ancien-token";
+    user.verificationToken = 'ancien-token';
     await user.save();
 
-    const res = await request(app).post("/users/resend-email").set(auth);
+    const res = await request(app).post('/users/resend-email').set(auth);
 
     expect(res.statusCode).toBe(200);
     expect(res.body.result).toBe(true);
     const updated = await User.findById(user._id);
     expect(updated.verificationToken).toEqual(expect.any(String));
-    expect(updated.verificationToken).not.toBe("ancien-token");
-    expect(sendVerificationEmail).toHaveBeenCalledWith(
-      user.email,
-      updated.verificationToken,
-    );
+    expect(updated.verificationToken).not.toBe('ancien-token');
+    expect(sendVerificationEmail).toHaveBeenCalledWith(user.email, updated.verificationToken);
 
     // l'ancien lien ne fonctionne plus, le nouveau oui
-    expect(
-      (await request(app).get("/users/verify/ancien-token")).statusCode,
-    ).toBe(400);
-    expect(
-      (await request(app).get(`/users/verify/${updated.verificationToken}`))
-        .statusCode,
-    ).toBe(200);
+    expect((await request(app).get('/users/verify/ancien-token')).statusCode).toBe(400);
+    expect((await request(app).get(`/users/verify/${updated.verificationToken}`)).statusCode).toBe(
+      200,
+    );
   });
 
-  it("refuse un utilisateur non connecté (401)", async () => {
-    const res = await request(app).post("/users/resend-email");
+  it('refuse un utilisateur non connecté (401)', async () => {
+    const res = await request(app).post('/users/resend-email');
     expect(res.statusCode).toBe(401);
     expect(res.body.result).toBe(false);
   });
 
-  it("refuse un compte déjà validé (400)", async () => {
+  it('refuse un compte déjà validé (400)', async () => {
     const { user, auth } = await createLoggedUser();
     user.isVerified = true;
     await user.save();
 
-    const res = await request(app).post("/users/resend-email").set(auth);
+    const res = await request(app).post('/users/resend-email').set(auth);
 
     expect(res.statusCode).toBe(400);
     expect(res.body.result).toBe(false);
@@ -203,22 +192,22 @@ describe("POST /users/resend-email", () => {
     const { auth } = await createLoggedUser();
     sendVerificationEmail.mockResolvedValueOnce({
       data: null,
-      error: { message: "Resend indisponible" },
+      error: { message: 'Resend indisponible' },
     });
-    jest.spyOn(console, "error").mockImplementationOnce(() => {});
+    jest.spyOn(console, 'error').mockImplementationOnce(() => {});
 
-    const res = await request(app).post("/users/resend-email").set(auth);
+    const res = await request(app).post('/users/resend-email').set(auth);
 
     expect(res.statusCode).toBe(500);
     expect(res.body.result).toBe(false);
   });
 });
 
-describe("GET /users/me", () => {
-  it("renvoie le user connecté avec isVerified", async () => {
+describe('GET /users/me', () => {
+  it('renvoie le user connecté avec isVerified', async () => {
     const { user, auth } = await createLoggedUser();
 
-    const res = await request(app).get("/users/me").set(auth);
+    const res = await request(app).get('/users/me').set(auth);
 
     expect(res.statusCode).toBe(200);
     expect(res.body.result).toBe(true);
@@ -230,25 +219,25 @@ describe("GET /users/me", () => {
     expect(res.body.user.verificationToken).toBeUndefined();
   });
 
-  it("indique isVerified = true après le clic sur le lien", async () => {
+  it('indique isVerified = true après le clic sur le lien', async () => {
     const { user, auth } = await createLoggedUser();
-    user.verificationToken = "lien-test";
+    user.verificationToken = 'lien-test';
     await user.save();
-    await request(app).get("/users/verify/lien-test");
+    await request(app).get('/users/verify/lien-test');
 
-    const res = await request(app).get("/users/me").set(auth);
+    const res = await request(app).get('/users/me').set(auth);
 
     expect(res.body.user.isVerified).toBe(true);
   });
 
-  it("refuse un utilisateur non connecté (401)", async () => {
-    const res = await request(app).get("/users/me");
+  it('refuse un utilisateur non connecté (401)', async () => {
+    const res = await request(app).get('/users/me');
     expect(res.statusCode).toBe(401);
     expect(res.body.result).toBe(false);
   });
 });
 
-describe("POST /users/signin", () => {
+describe('POST /users/signin', () => {
   // L'utilisateur est créé directement en base (mot de passe hashé avec bcrypt),
   // pour ne pas dépendre de la route signup.
   const createUser = (isVerified) =>
@@ -257,7 +246,7 @@ describe("POST /users/signin", () => {
       lastname: newUser.lastname,
       email: newUser.email,
       password: bcrypt.hashSync(newUser.password, 10),
-      token: "token-signin-test",
+      token: 'token-signin-test',
       isVerified,
     });
 
@@ -265,45 +254,45 @@ describe("POST /users/signin", () => {
     await createUser(true);
 
     const res = await request(app)
-      .post("/users/signin")
+      .post('/users/signin')
       .send({ email: newUser.email, password: newUser.password });
 
     expect(res.statusCode).toBe(200);
     expect(res.body.result).toBe(true);
-    expect(res.body.token).toBe("token-signin-test");
+    expect(res.body.token).toBe('token-signin-test');
     expect(res.body.user.email).toBe(newUser.email);
     expect(res.body.user.password).toBeUndefined(); // le hash ne part jamais vers le front
     expect(res.body.user.onboardingDone).toBe(false); // utilisé par le front pour la redirection
   });
 
-  it("refuse un mauvais mot de passe (401)", async () => {
+  it('refuse un mauvais mot de passe (401)', async () => {
     await createUser(true);
 
     const res = await request(app)
-      .post("/users/signin")
-      .send({ email: newUser.email, password: "mauvais" });
+      .post('/users/signin')
+      .send({ email: newUser.email, password: 'mauvais' });
 
     expect(res.statusCode).toBe(401);
     expect(res.body.result).toBe(false);
-    expect(res.body.error).toBe("Email ou mot de passe incorrect");
+    expect(res.body.error).toBe('Email ou mot de passe incorrect');
     expect(res.body.token).toBeUndefined();
   });
 
-  it("refuse un email inconnu (401, même message)", async () => {
+  it('refuse un email inconnu (401, même message)', async () => {
     const res = await request(app)
-      .post("/users/signin")
-      .send({ email: "inconnu@test.fr", password: newUser.password });
+      .post('/users/signin')
+      .send({ email: 'inconnu@test.fr', password: newUser.password });
 
     expect(res.statusCode).toBe(401);
     expect(res.body.result).toBe(false);
-    expect(res.body.error).toBe("Email ou mot de passe incorrect");
+    expect(res.body.error).toBe('Email ou mot de passe incorrect');
   });
 
-  it("bloque un email non vérifié (403)", async () => {
+  it('bloque un email non vérifié (403)', async () => {
     await createUser(false);
 
     const res = await request(app)
-      .post("/users/signin")
+      .post('/users/signin')
       .send({ email: newUser.email, password: newUser.password });
 
     expect(res.statusCode).toBe(403);
@@ -311,17 +300,15 @@ describe("POST /users/signin", () => {
     expect(res.body.token).toBeUndefined();
   });
 
-  it("refuse une requête incomplète (400)", async () => {
-    const res = await request(app)
-      .post("/users/signin")
-      .send({ email: newUser.email });
+  it('refuse une requête incomplète (400)', async () => {
+    const res = await request(app).post('/users/signin').send({ email: newUser.email });
 
     expect(res.statusCode).toBe(400);
     expect(res.body.result).toBe(false);
   });
 });
 
-describe("GET /users/search", () => {
+describe('GET /users/search', () => {
   let auth;
   const add = (firstname, lastname) =>
     User.create({
@@ -333,72 +320,64 @@ describe("GET /users/search", () => {
   beforeEach(async () => {
     ({ auth } = await createLoggedUser()); // le user connecté s'appelle « Test User »
     await Promise.all([
-      add("Bea", "Lopez"),
-      add("Béa", "Morel"),
-      add("Éloïse", "Durand"),
-      add("Jean-Pierre", "Roux"),
-      add("Bob", "Martin"),
-      add("Kamal", "Diallo"),
+      add('Bea', 'Lopez'),
+      add('Béa', 'Morel'),
+      add('Éloïse', 'Durand'),
+      add('Jean-Pierre', 'Roux'),
+      add('Bob', 'Martin'),
+      add('Kamal', 'Diallo'),
     ]);
   });
 
-  const search = (q) =>
-    request(app).get("/users/search").query({ q }).set(auth);
-  const names = (res) =>
-    res.body.users.map((u) => `${u.firstname} ${u.lastname}`);
+  const search = (q) => request(app).get('/users/search').query({ q }).set(auth);
+  const names = (res) => res.body.users.map((u) => `${u.firstname} ${u.lastname}`);
 
-  it("refuse sans token (401)", async () => {
-    const res = await request(app).get("/users/search").query({ q: "b" });
+  it('refuse sans token (401)', async () => {
+    const res = await request(app).get('/users/search').query({ q: 'b' });
     expect(res.statusCode).toBe(401);
     expect(res.body.result).toBe(false);
   });
 
-  it("renvoie une liste vide si q est vide ou ne contient que des espaces", async () => {
-    expect((await search("   ")).body.users).toEqual([]);
+  it('renvoie une liste vide si q est vide ou ne contient que des espaces', async () => {
+    expect((await search('   ')).body.users).toEqual([]);
   });
 
-  it("cherche dès la 1re lettre, triés par prénom puis nom", async () => {
-    expect(names(await search("b"))).toEqual([
-      "Bea Lopez",
-      "Béa Morel",
-      "Bob Martin",
-    ]);
+  it('cherche dès la 1re lettre, triés par prénom puis nom', async () => {
+    expect(names(await search('b'))).toEqual(['Bea Lopez', 'Béa Morel', 'Bob Martin']);
   });
 
-  it("ignore les accents dans les deux sens", async () => {
-    expect(names(await search("bea"))).toEqual(["Bea Lopez", "Béa Morel"]);
-    expect(names(await search("BÉA"))).toEqual(["Bea Lopez", "Béa Morel"]);
-    expect(names(await search("elo"))).toEqual(["Éloïse Durand"]);
+  it('ignore les accents dans les deux sens', async () => {
+    expect(names(await search('bea'))).toEqual(['Bea Lopez', 'Béa Morel']);
+    expect(names(await search('BÉA'))).toEqual(['Bea Lopez', 'Béa Morel']);
+    expect(names(await search('elo'))).toEqual(['Éloïse Durand']);
   });
 
-  it("cherche le début des mots, pas le milieu", async () => {
-    expect(names(await search("ma"))).toEqual(["Bob Martin"]); // pas Kamal
-    expect(names(await search("pierre"))).toEqual(["Jean-Pierre Roux"]);
+  it('cherche le début des mots, pas le milieu', async () => {
+    expect(names(await search('ma'))).toEqual(['Bob Martin']); // pas Kamal
+    expect(names(await search('pierre'))).toEqual(['Jean-Pierre Roux']);
   });
 
-  it("accepte « Prénom Nom » dans les deux ordres", async () => {
-    expect(names(await search("bob ma"))).toEqual(["Bob Martin"]);
-    expect(names(await search("ma bob"))).toEqual(["Bob Martin"]);
-    expect(names(await search("bob mo"))).toEqual([]);
+  it('accepte « Prénom Nom » dans les deux ordres', async () => {
+    expect(names(await search('bob ma'))).toEqual(['Bob Martin']);
+    expect(names(await search('ma bob'))).toEqual(['Bob Martin']);
+    expect(names(await search('bob mo'))).toEqual([]);
   });
 
-  it("ne renvoie ni soi-même ni les champs privés", async () => {
-    expect(names(await search("t"))).toEqual([]); // « Test User » = le user connecté
-    const [bob] = (await search("bob")).body.users;
-    expect(bob).not.toHaveProperty("email");
-    expect(bob).not.toHaveProperty("password");
-    expect(bob).not.toHaveProperty("token");
+  it('ne renvoie ni soi-même ni les champs privés', async () => {
+    expect(names(await search('t'))).toEqual([]); // « Test User » = le user connecté
+    const [bob] = (await search('bob')).body.users;
+    expect(bob).not.toHaveProperty('email');
+    expect(bob).not.toHaveProperty('password');
+    expect(bob).not.toHaveProperty('token');
   });
 
-  it("renvoie 10 résultats au maximum", async () => {
-    await Promise.all(
-      Array.from({ length: 12 }, (_, i) => add("Zoé", `Nom${i}`)),
-    );
-    expect((await search("z")).body.users).toHaveLength(10);
+  it('renvoie 10 résultats au maximum', async () => {
+    await Promise.all(Array.from({ length: 12 }, (_, i) => add('Zoé', `Nom${i}`)));
+    expect((await search('z')).body.users).toHaveLength(10);
   });
 
-  it("ne plante pas sur les caractères spéciaux", async () => {
-    const res = await search("(");
+  it('ne plante pas sur les caractères spéciaux', async () => {
+    const res = await search('(');
     expect(res.statusCode).toBe(200);
     expect(res.body.users).toEqual([]);
   });
