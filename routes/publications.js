@@ -2,6 +2,7 @@
 //   POST   /events/:id/publications   publier un post (organiser, admin, editor)
 //   GET    /events/:id/publications   fil de l'event, du plus récent au plus ancien
 //   DELETE /publications/:id          supprimer une publication et ses images Cloudinary
+//   PUT    /publications/:id/pin      épingler / désépingler un post (un seul par event)
 // Ce routeur est monté sur "/" dans app.js : les chemins ci-dessous sont donc complets.
 const express = require('express');
 const mongoose = require('mongoose');
@@ -163,6 +164,55 @@ router.delete('/publications/:id', async (req, res) => {
   } catch (error) {
     console.error('Erreur suppression publication', error.message);
     return res.status(500).json({ result: false, error: 'Impossible de supprimer la publication.' });
+  }
+});
+
+/* Épingler / désépingler un post : PUT /publications/:id/pin  (body : { pinned: true | false })
+   Réservé à l'organisateur, aux admins et aux éditeurs de l'event (invitation acceptée).
+   Un seul post épinglé par event : en épingler un désépingle les autres. */
+router.put('/publications/:id/pin', async (req, res) => {
+  try {
+    const user = await getUserFromHeaders(req.headers);
+    if (!user) {
+      return res.status(401).json({ result: false, error: 'Tu dois être connecté pour épingler.' });
+    }
+
+    const publication = mongoose.isValidObjectId(req.params.id) ? await Publication.findById(req.params.id) : null;
+    if (!publication) {
+      return res.status(404).json({ result: false, error: 'Publication introuvable.' });
+    }
+
+    const participation = await Participant.findOne({ event: publication.event, user: user._id, status: 'accepted' });
+    if (!MANAGER_ROLES.includes(participation?.role)) {
+      return res.status(403).json({
+        result: false,
+        error: "Seuls l'organisateur, les admins et les éditeurs peuvent épingler.",
+      });
+    }
+
+    const { pinned } = req.body ?? {};
+    if (typeof pinned !== 'boolean') {
+      return res.status(400).json({ result: false, error: 'pinned doit valoir true ou false.' });
+    }
+    if (publication.kind !== 'post') {
+      return res.status(400).json({ result: false, error: 'Seul un post peut être épinglé.' });
+    }
+
+    // Épingler : on désépingle d'abord les autres publications de cet event
+    if (pinned) {
+      await Publication.updateMany(
+        { event: publication.event, _id: { $ne: publication._id }, pinned: true },
+        { pinned: false },
+      );
+    }
+    publication.pinned = pinned;
+    await publication.save();
+    await publication.populate('author', AUTHOR_FIELDS);
+
+    return res.json({ result: true, publication });
+  } catch (error) {
+    console.error('Erreur épinglage', error.message);
+    return res.status(500).json({ result: false, error: "Impossible d'épingler la publication." });
   }
 });
 
