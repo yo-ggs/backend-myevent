@@ -277,4 +277,90 @@ router.post('/:id/invite', async (req, res) => {
   }
 });
 
+
+// notif accept ou decline
+router.put('/:id/participation', async (req, res) => {
+  const user = await getUserFromHeaders(req.headers);
+
+  if (!user) {
+    return res.status(401).json({
+      result: false,
+      error: 'Tu dois être connecté pour répondre à une invitation.',
+    });
+  }
+
+  const { id } = req.params;
+  const { status } = req.body ?? {};
+
+  if (!/^[a-f0-9]{24}$/i.test(id)) {
+    return res.status(400).json({
+      result: false,
+      error: 'Identifiant d’événement invalide.',
+    });
+  }
+
+  if (status !== 'accepted' && status !== 'declined') {
+    return res.status(400).json({
+      result: false,
+      error: 'Le statut doit être accepted ou declined.',
+    });
+  }
+
+  try {
+    const participant = await Participant.db.transaction(async (session) => {
+      // Chercher uniquement la participation de l’utilisateur connecté.
+      const participant = await Participant.findOne({
+        event: id,
+        user: user._id,
+      }).session(session);
+
+      // Si le statut est déjà le même, il n’y a rien à enregistrer.
+      if (!participant || participant.status === status) {
+        return participant;
+      }
+
+      participant.status = status;
+      await participant.save({ session });
+
+      if (status === 'accepted') {
+        // Récupérer les organisateurs de l’événement et exclure l’expéditeur.
+        const recipients = await Participant.distinct('user', {
+          event: id,
+          role: 'organiser',
+          user: { $ne: user._id },
+        }).session(session);
+
+        if (recipients.length > 0) {
+          await Notification.insertMany(
+            recipients.map((recipient) => ({
+              recipient,
+              sender: user._id,
+              event: id,
+              type: 'joined',
+            })),
+            { session },
+          );
+        }
+      }
+
+      return participant;
+    });
+
+    if (!participant) {
+      return res.status(404).json({
+        result: false,
+        error: 'Aucune participation trouvée pour cet événement.',
+      });
+    }
+
+    return res.json({ result: true, participant });
+  } catch (error) {
+    console.error('Erreur mise à jour participation', error.message);
+    return res.status(500).json({
+      result: false,
+      error: 'Impossible de modifier la participation.',
+    });
+  }
+});
+
 module.exports = router;
