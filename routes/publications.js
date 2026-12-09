@@ -57,7 +57,9 @@ router.post('/events/:id/publications', async (req, res) => {
     const media = post?.media ?? [];
 
     if (url && !/^https?:\/\/\S+$/i.test(url)) {
-      return res.status(400).json({ result: false, error: 'Le lien doit commencer par http:// ou https://.' });
+      return res
+        .status(400)
+        .json({ result: false, error: 'Le lien doit commencer par http:// ou https://.' });
     }
 
     // Les photos doivent venir de NOTRE compte Cloudinary (envoyées par POST /api/upload)
@@ -66,14 +68,22 @@ router.post('/events/:id/publications', async (req, res) => {
       Array.isArray(media) &&
       media.length <= MAX_PHOTOS &&
       media.every(
-        (m) => typeof m?.url === 'string' && m.url.startsWith(cloudinaryPrefix) && typeof m?.publicId === 'string' && m.publicId,
+        (m) =>
+          typeof m?.url === 'string' &&
+          m.url.startsWith(cloudinaryPrefix) &&
+          typeof m?.publicId === 'string' &&
+          m.publicId,
       );
     if (!mediaOk) {
-      return res.status(400).json({ result: false, error: `Photos invalides (${MAX_PHOTOS} maximum).` });
+      return res
+        .status(400)
+        .json({ result: false, error: `Photos invalides (${MAX_PHOTOS} maximum).` });
     }
 
     if (!content && media.length === 0) {
-      return res.status(400).json({ result: false, error: 'Écris un message ou ajoute au moins une photo.' });
+      return res
+        .status(400)
+        .json({ result: false, error: 'Écris un message ou ajoute au moins une photo.' });
     }
 
     // 6. Enregistrement (on ne garde que les champs connus du sous-document media)
@@ -85,7 +95,11 @@ router.post('/events/:id/publications', async (req, res) => {
         content: content || undefined,
         url: url || undefined,
         media: media.map(({ url: mediaUrl, publicId, resourceType, width, height }) => ({
-          url: mediaUrl, publicId, resourceType, width, height,
+          url: mediaUrl,
+          publicId,
+          resourceType,
+          width,
+          height,
         })),
       },
     });
@@ -116,7 +130,9 @@ router.get('/events/:id/publications', async (req, res) => {
     return res.json({ result: true, publications });
   } catch (error) {
     console.error('Erreur fil des publications', error.message);
-    return res.status(500).json({ result: false, error: 'Impossible de charger les publications.' });
+    return res
+      .status(500)
+      .json({ result: false, error: 'Impossible de charger les publications.' });
   }
 });
 
@@ -126,16 +142,24 @@ router.delete('/publications/:id', async (req, res) => {
   try {
     const user = await getUserFromHeaders(req.headers);
     if (!user) {
-      return res.status(401).json({ result: false, error: 'Tu dois être connecté pour supprimer.' });
+      return res
+        .status(401)
+        .json({ result: false, error: 'Tu dois être connecté pour supprimer.' });
     }
 
-    const publication = mongoose.isValidObjectId(req.params.id) ? await Publication.findById(req.params.id) : null;
+    const publication = mongoose.isValidObjectId(req.params.id)
+      ? await Publication.findById(req.params.id)
+      : null;
     if (!publication) {
       return res.status(404).json({ result: false, error: 'Publication introuvable.' });
     }
 
     const isAuthor = String(publication.author) === String(user._id);
-    const participation = await Participant.findOne({ event: publication.event, user: user._id, status: 'accepted' });
+    const participation = await Participant.findOne({
+      event: publication.event,
+      user: user._id,
+      status: 'accepted',
+    });
     const isOrganiser = participation?.role === 'organiser';
 
     if (!isAuthor && !isOrganiser) {
@@ -163,7 +187,9 @@ router.delete('/publications/:id', async (req, res) => {
     return res.json({ result: true });
   } catch (error) {
     console.error('Erreur suppression publication', error.message);
-    return res.status(500).json({ result: false, error: 'Impossible de supprimer la publication.' });
+    return res
+      .status(500)
+      .json({ result: false, error: 'Impossible de supprimer la publication.' });
   }
 });
 
@@ -177,12 +203,18 @@ router.put('/publications/:id/pin', async (req, res) => {
       return res.status(401).json({ result: false, error: 'Tu dois être connecté pour épingler.' });
     }
 
-    const publication = mongoose.isValidObjectId(req.params.id) ? await Publication.findById(req.params.id) : null;
+    const publication = mongoose.isValidObjectId(req.params.id)
+      ? await Publication.findById(req.params.id)
+      : null;
     if (!publication) {
       return res.status(404).json({ result: false, error: 'Publication introuvable.' });
     }
 
-    const participation = await Participant.findOne({ event: publication.event, user: user._id, status: 'accepted' });
+    const participation = await Participant.findOne({
+      event: publication.event,
+      user: user._id,
+      status: 'accepted',
+    });
     if (!MANAGER_ROLES.includes(participation?.role)) {
       return res.status(403).json({
         result: false,

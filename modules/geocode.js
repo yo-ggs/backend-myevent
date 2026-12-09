@@ -12,7 +12,9 @@ async function geocodeAddress(address) {
     data = await response.json();
   } catch (error) {
     console.error('Erreur géocodage', error.message);
-    return { error: { status: 502, message: 'Le service de recherche d’adresse est indisponible.' } };
+    return {
+      error: { status: 502, message: 'Le service de recherche d’adresse est indisponible.' },
+    };
   }
 
   const match = data.features?.[0];
@@ -23,7 +25,9 @@ async function geocodeAddress(address) {
     coordinates.length !== 2 ||
     !coordinates.every(Number.isFinite)
   ) {
-    return { error: { status: 400, message: 'Adresse introuvable. Vérifie la rue et le code postal.' } };
+    return {
+      error: { status: 400, message: 'Adresse introuvable. Vérifie la rue et le code postal.' },
+    };
   }
 
   return {

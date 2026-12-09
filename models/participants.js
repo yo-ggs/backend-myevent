@@ -16,7 +16,7 @@ const participantSchema = mongoose.Schema(
       default: 'invited',
     },
   },
-  { timestamps: { createdAt: true, updatedAt: false } }
+  { timestamps: { createdAt: true, updatedAt: false } },
 );
 
 // Un utilisateur ne peut apparaître qu'une seule fois par event
