@@ -33,6 +33,7 @@ URL de base en local : `http://localhost:3000`
 | POST | `/events` | Créer un event | Oui | ✅ |
 | POST | `/events/:eventId/join` | Rejoindre un event public | Oui | 🔴 à coder (test prêt) |
 | POST | `/events/:eventId/invite` | Inviter des users (lignes participants + notifications) | Oui | ✅ |
+| GET | `/events/:eventId/participants` | Liste des participants d'un event (organiser, admin, editor) | Oui | ✅ |
 | POST | `/publications` | Publier dans un event | Oui | 🔴 à coder (test prêt) |
 | POST | `/api/upload` | Envoyer une image ou une vidéo sur Cloudinary | Non | ✅ |
 
@@ -294,6 +295,38 @@ Les ids en double, l'inviteur lui-même et les users introuvables sont ignorés.
 | 400 | `{ "result": false, "error": "userIds doit être un tableau d'ids non vide." }` | `userIds` absent, vide ou pas un tableau |
 | 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
 | 403 | `{ "result": false, "error": "Seuls l'organisateur, les admins et les éditeurs peuvent inviter." }` | Connecté, mais `guest`, pas participant de l'event, ou rôle pas encore accepté |
+| 404 | `{ "result": false, "error": "Event introuvable." }` | Id d'event inconnu ou mal formé |
+
+### GET /events/:eventId/participants
+
+Liste les participants d'un event, avec leur rôle et leur statut (écran 04c : afficher « Invité » pour les personnes déjà invitées). Réservée à l'`organiser`, aux `admin` et aux `editor` de l'event, dont la ligne `participants` est en `status: "accepted"`.
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Réponse 200**
+
+```json
+{
+  "result": true,
+  "participants": [
+    {
+      "_id": "...",
+      "user": { "_id": "665f...", "firstname": "Bob", "lastname": "Martin", "avatar": { "url": "https://..." } },
+      "role": "guest",
+      "status": "invited"
+    }
+  ]
+}
+```
+
+L'e-mail, le mot de passe et le token ne sont jamais renvoyés.
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+| 403 | `{ "result": false, "error": "Seuls l'organisateur, les admins et les éditeurs peuvent voir la liste." }` | `guest`, pas participant, ou rôle pas encore accepté |
 | 404 | `{ "result": false, "error": "Event introuvable." }` | Id d'event inconnu ou mal formé |
 
 ---
