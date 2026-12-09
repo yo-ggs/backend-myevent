@@ -29,9 +29,11 @@ URL de base en local : `http://localhost:3000`
 | POST | `/users/resend-email` | Renvoyer l'e-mail de validation (nouveau lien) | Oui | ✅ |
 | GET | `/users/me` | Infos du user connecté, dont `isVerified` | Oui | ✅ |
 | POST | `/users/signin` | Se connecter | Non | ✅ |
+| GET | `/users/search` | Chercher des users par prénom ou nom (écran Inviter) | Oui | ✅ |
 | POST | `/events` | Créer un event | Oui | ✅ |
 | POST | `/events/:eventId/join` | Rejoindre un event public | Oui | 🔴 à coder (test prêt) |
 | POST | `/events/:eventId/invite` | Inviter des users (lignes participants + notifications) | Oui | ✅ |
+| GET | `/events/:eventId/participants` | Liste des participants d'un event (organiser, admin, editor) | Oui | ✅ |
 | POST | `/publications` | Publier dans un event | Oui | 🔴 à coder (test prêt) |
 | POST | `/api/upload` | Envoyer une image ou une vidéo sur Cloudinary | Non | ✅ |
 
@@ -159,6 +161,37 @@ Le mot de passe et le `verificationToken` ne sont jamais renvoyés.
 |---|---|---|
 | 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
 
+### GET /users/search
+
+Cherche des users par prénom ou nom (écran 04c « Inviter »). Dès la 1ʳᵉ lettre, chaque mot tapé doit être le **début** du prénom ou du nom (« bob ma » trouve Bob Martin, « pierre » trouve Jean-Pierre). Les accents et la casse sont ignorés. Le user connecté n'apparaît jamais. Résultats triés par prénom puis nom, **10 au maximum**.
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Query**
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `q` | string | non | Texte tapé. Vide ou absent → `users: []` |
+
+**Réponse 200**
+
+```json
+{
+  "result": true,
+  "users": [
+    { "_id": "665f...", "firstname": "Bob", "lastname": "Martin", "avatar": { "url": "https://res.cloudinary.com/..." } }
+  ]
+}
+```
+
+L'e-mail, le mot de passe et le token ne sont jamais renvoyés.
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+
 ### POST /users/signin
 
 **Body** (JSON) : `email`, `password`
@@ -262,6 +295,38 @@ Les ids en double, l'inviteur lui-même et les users introuvables sont ignorés.
 | 400 | `{ "result": false, "error": "userIds doit être un tableau d'ids non vide." }` | `userIds` absent, vide ou pas un tableau |
 | 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
 | 403 | `{ "result": false, "error": "Seuls l'organisateur, les admins et les éditeurs peuvent inviter." }` | Connecté, mais `guest`, pas participant de l'event, ou rôle pas encore accepté |
+| 404 | `{ "result": false, "error": "Event introuvable." }` | Id d'event inconnu ou mal formé |
+
+### GET /events/:eventId/participants
+
+Liste les participants d'un event, avec leur rôle et leur statut (écran 04c : afficher « Invité » pour les personnes déjà invitées). Réservée à l'`organiser`, aux `admin` et aux `editor` de l'event, dont la ligne `participants` est en `status: "accepted"`.
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Réponse 200**
+
+```json
+{
+  "result": true,
+  "participants": [
+    {
+      "_id": "...",
+      "user": { "_id": "665f...", "firstname": "Bob", "lastname": "Martin", "avatar": { "url": "https://..." } },
+      "role": "guest",
+      "status": "invited"
+    }
+  ]
+}
+```
+
+L'e-mail, le mot de passe et le token ne sont jamais renvoyés.
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+| 403 | `{ "result": false, "error": "Seuls l'organisateur, les admins et les éditeurs peuvent voir la liste." }` | `guest`, pas participant, ou rôle pas encore accepté |
 | 404 | `{ "result": false, "error": "Event introuvable." }` | Id d'event inconnu ou mal formé |
 
 ---
