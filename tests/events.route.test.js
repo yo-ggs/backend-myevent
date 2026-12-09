@@ -244,3 +244,53 @@ describe("POST /events/:eventId/invite", () => {
     expect(res.body.result).toBe(false);
   });
 });
+
+describe("GET /events/:eventId/participants", () => {
+  // Crée un event et la ligne participants de son organisateur (comme le fera POST /events)
+  async function createEventWithOrganiser() {
+    const { user: organiser, auth } = await createLoggedUser("organiser");
+    const event = await Event.create({ ...newEvent, organiser: organiser._id });
+    await Participant.create({ event: event._id, user: organiser._id, role: "organiser", status: "accepted" });
+    return { event, organiser, auth };
+  }
+
+  it("l'organisateur voit tous les participants, avec leur rôle et leur statut", async () => {
+    const { event, organiser, auth } = await createEventWithOrganiser();
+    const { user: bob } = await createLoggedUser("bob");
+    await Participant.create({ event: event._id, user: bob._id, role: "guest", status: "invited", invitedBy: organiser._id });
+
+    const res = await request(app).get(`/events/${event._id}/participants`).set(auth);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.result).toBe(true);
+    expect(res.body.participants).toHaveLength(2);
+    const bobRow = res.body.participants.find((p) => p.user._id === String(bob._id));
+    expect(bobRow).toMatchObject({ role: "guest", status: "invited" });
+    expect(bobRow.user).toHaveProperty("firstname");
+    expect(bobRow.user).not.toHaveProperty("email");
+    expect(bobRow.user).not.toHaveProperty("token");
+  });
+
+  it("refuse sans token (401)", async () => {
+    const { event } = await createEventWithOrganiser();
+    const res = await request(app).get(`/events/${event._id}/participants`);
+    expect(res.statusCode).toBe(401);
+  });
+
+  it("refuse un guest (403)", async () => {
+    const { event } = await createEventWithOrganiser();
+    const { user: guest, auth } = await createLoggedUser("guest");
+    await Participant.create({ event: event._id, user: guest._id, role: "guest", status: "accepted" });
+
+    const res = await request(app).get(`/events/${event._id}/participants`).set(auth);
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body.result).toBe(false);
+  });
+
+  it("renvoie 404 si l'event n'existe pas ou si l'id est mal formé", async () => {
+    const { auth } = await createLoggedUser("someone");
+    expect((await request(app).get("/events/665f1c2b9d3e4a0012345678/participants").set(auth)).statusCode).toBe(404);
+    expect((await request(app).get("/events/pas-un-id/participants").set(auth)).statusCode).toBe(404);
+  });
+});
