@@ -11,6 +11,10 @@ const Participant = require("../models/participants");
 const Notification = require("../models/notifications");
 const User = require("../models/users");
 const cloudinary = require("../config/cloudinary");
+const Publication = require("../models/publications");
+const { getEventAccess, MANAGER_ROLES } = require("../modules/eventAccess");
+const Message = require("../models/messages");
+const geocodeAddress = require("../modules/geocode");
 
 const router = express.Router();
 
@@ -435,6 +439,7 @@ router.put("/:id/participation", async (req, res) => {
   }
 });
 
+// ⚠️ GET /me doit rester AVANT GET /:id : sinon Express prend « me » pour un id d'event (404).
 //En tant qu'utilisateur je peux voir ma page d'accueil
 router.get("/me", async (req, res) => {
   const user = await getUserFromHeaders(req.headers);
@@ -474,6 +479,211 @@ router.get("/me", async (req, res) => {
     });
 
   return res.json({ result: true, events });
+});
+
+/* Détail d'un event (écran 5a) : GET /events/:id
+   - event public : visible par tous, même sans compte ; event privé : participants (invité ou accepté) seulement
+   - renvoie l'organisateur (populate), les participants acceptés si showGuestList = true
+     (les gestionnaires les voient toujours), le rôle du user connecté et la dernière publication */
+router.get('/:id', async (req, res) => {
+  try {
+    // Le token est facultatif : sans token, user = null (visiteur d'un event public)
+    const user = await getUserFromHeaders(req.headers);
+    const access = await getEventAccess(req.params.id, user);
+    if (access.error) {
+      return res.status(access.error.status).json({ result: false, error: access.error.message });
+    }
+
+    const { event, myRole, myStatus } = access;
+    const isManager = MANAGER_ROLES.includes(myRole);
+
+    await event.populate('organiser', 'firstname lastname avatar');
+
+    // Participants acceptés, du plus ancien au plus récent (l'organisateur en premier)
+    const accepted = await Participant.find({ event: event._id, status: 'accepted' })
+      .sort({ createdAt: 1 })
+      .select('user role')
+      .populate('user', 'firstname lastname avatar');
+
+    // La liste est masquée aux invités si l'organisateur l'a cachée ; les gestionnaires la voient toujours
+    const participants = event.showGuestList || isManager ? accepted : null;
+
+    const lastPublication = await Publication.findOne({ event: event._id })
+      .sort({ createdAt: -1 })
+      .populate('author', 'firstname lastname avatar');
+
+    // Le token d'invitation ne sert qu'aux gestionnaires : on ne l'envoie pas aux autres
+    const eventData = event.toObject();
+    if (!isManager) delete eventData.inviteToken;
+
+    return res.json({
+      result: true,
+      event: eventData,
+      myRole,
+      myStatus,
+      participants,
+      participantsCount: accepted.length,
+      lastPublication,
+    });
+  } catch (error) {
+    console.error('Erreur détail event', error.message);
+    return res.status(500).json({ result: false, error: "Impossible de charger l'événement." });
+  }
+});
+
+/* Supprimer un event : DELETE /events/:id — réservé au créateur (event.organiser).
+   Supprime aussi tout ce qui est lié : participants, publications, messages, notifications,
+   et les images Cloudinary (couverture + photos des posts). */
+router.delete('/:id', async (req, res) => {
+  try {
+    const user = await getUserFromHeaders(req.headers);
+    if (!user) {
+      return res.status(401).json({ result: false, error: 'Tu dois être connecté pour supprimer un événement.' });
+    }
+
+    const event = mongoose.isValidObjectId(req.params.id) ? await Event.findById(req.params.id) : null;
+    if (!event) {
+      return res.status(404).json({ result: false, error: 'Événement introuvable.' });
+    }
+
+    if (String(event.organiser) !== String(user._id)) {
+      return res.status(403).json({ result: false, error: "Seul le créateur de l'événement peut le supprimer." });
+    }
+
+    // Images à supprimer sur Cloudinary : la couverture + les photos de tous les posts de l'event
+    const publications = await Publication.find({ event: event._id }).select('post.media');
+    const images = [
+      ...(event.coverImage?.publicId ? [event.coverImage] : []),
+      ...publications.flatMap((p) => p.post?.media ?? []),
+    ];
+
+    // Suppression en base : l'event et tout ce qui le référence
+    await Promise.all([
+      Participant.deleteMany({ event: event._id }),
+      Publication.deleteMany({ event: event._id }),
+      Message.deleteMany({ event: event._id }),
+      Notification.deleteMany({ event: event._id }),
+    ]);
+    await Event.deleteOne({ _id: event._id });
+
+    // Cloudinary : allSettled, un échec d'image ne bloque pas la suppression de l'event
+    const results = await Promise.allSettled(
+      images.map((m) =>
+        m.resourceType === 'video'
+          ? cloudinary.uploader.destroy(m.publicId, { resource_type: 'video' })
+          : cloudinary.uploader.destroy(m.publicId),
+      ),
+    );
+    results
+      .filter((r) => r.status === 'rejected')
+      .forEach((r) => console.error('Erreur suppression Cloudinary', r.reason?.message));
+
+    return res.json({ result: true });
+  } catch (error) {
+    console.error('Erreur suppression événement', error.message);
+    return res.status(500).json({ result: false, error: "Impossible de supprimer l'événement." });
+  }
+});
+
+// Valeurs acceptées (mêmes listes que le modèle events)
+const TYPES = ['anniv', 'mariage', 'apero', 'concert', 'autre'];
+const VISIBILITIES = ['public', 'private'];
+
+/* Modifier un event : PUT /events/:id (écran 04b « Personnaliser mon event »)
+   Champs modifiables : title, date, type, description, visibility, address (en personne) ou onlineUrl (en ligne),
+   et la couverture (fichier "coverImage"). Seuls les champs envoyés sont modifiés.
+   Réservé à l'organisateur, aux admins et aux éditeurs (invitation acceptée). */
+router.put('/:id', async (req, res) => {
+  try {
+    // 1. Qui modifie ?
+    const user = await getUserFromHeaders(req.headers);
+    if (!user) {
+      return res.status(401).json({ result: false, error: 'Tu dois être connecté pour modifier un événement.' });
+    }
+
+    // 2. L'event existe-t-il ?
+    const event = mongoose.isValidObjectId(req.params.id) ? await Event.findById(req.params.id) : null;
+    if (!event) {
+      return res.status(404).json({ result: false, error: 'Événement introuvable.' });
+    }
+
+    // 3. A-t-il le droit ? (sa ligne participants, invitation acceptée)
+    const participation = await Participant.findOne({ event: event._id, user: user._id, status: 'accepted' });
+    if (!MANAGER_ROLES.includes(participation?.role)) {
+      return res.status(403).json({
+        result: false,
+        error: "Seuls l'organisateur, les admins et les éditeurs peuvent modifier l'événement.",
+      });
+    }
+
+    // 4. Vérifier les champs envoyés (un champ absent n'est pas modifié)
+    const { title, date, type, description, visibility, address, onlineUrl } = req.body ?? {};
+    const invalid = (error) => res.status(400).json({ result: false, error });
+
+    if (title !== undefined && (typeof title !== 'string' || !title.trim())) return invalid('Le nom ne peut pas être vide.');
+    if (date !== undefined && (typeof date !== 'string' || Number.isNaN(Date.parse(date)))) return invalid('Date invalide.');
+    if (type !== undefined && !TYPES.includes(type)) return invalid('Type d’événement invalide.');
+    if (visibility !== undefined && !VISIBILITIES.includes(visibility)) return invalid('Visibilité invalide.');
+    if (description !== undefined && (typeof description !== 'string' || description.length > 1000)) {
+      return invalid('Description invalide (1000 caractères maximum).');
+    }
+    if (address !== undefined) {
+      if (event.format !== 'inPerson') return invalid('Cet événement est en ligne : modifie son lien, pas son adresse.');
+      if (typeof address !== 'string' || !address.trim()) return invalid('Indique une adresse.');
+    }
+    if (onlineUrl !== undefined) {
+      if (event.format !== 'virtual') return invalid('Cet événement est sur place : modifie son adresse, pas son lien.');
+      if (typeof onlineUrl !== 'string' || !/^https?:\/\/\S+$/i.test(onlineUrl.trim())) return invalid('Lien invalide (https://…).');
+    }
+
+    const cover = req.files?.coverImage;
+    if (cover && (Array.isArray(cover) || !cover.mimetype.startsWith('image/'))) {
+      return invalid('Ajoute une seule image de couverture.');
+    }
+
+    // 5. Nouvelle adresse : on cherche ses coordonnées avant de modifier quoi que ce soit
+    if (address !== undefined) {
+      const geo = await geocodeAddress(address);
+      if (geo.error) return res.status(geo.error.status).json({ result: false, error: geo.error.message });
+      event.location = geo.location;
+    }
+
+    // 6. Nouvelle couverture : on l'envoie sur Cloudinary (l'ancienne sera supprimée après l'enregistrement)
+    const oldCover = cover ? event.coverImage : null;
+    if (cover) {
+      const coverPath = `./tmp/${uniqid()}.jpg`;
+      try {
+        await cover.mv(coverPath);
+        const image = await cloudinary.uploader.upload(coverPath, { resource_type: 'image' });
+        event.coverImage = { url: image.secure_url, publicId: image.public_id };
+      } finally {
+        await fs.unlink(coverPath).catch(() => {});
+      }
+    }
+
+    // 7. Les autres champs
+    if (title !== undefined) event.title = title.trim();
+    if (date !== undefined) event.date = new Date(date);
+    if (type !== undefined) event.type = type;
+    if (visibility !== undefined) event.visibility = visibility;
+    if (description !== undefined) event.description = description.trim();
+    if (onlineUrl !== undefined) event.onlineUrl = onlineUrl.trim();
+
+    await event.save();
+
+    // 8. L'ancienne couverture n'est supprimée qu'une fois la nouvelle enregistrée
+    if (oldCover?.publicId) {
+      await cloudinary.uploader.destroy(oldCover.publicId).catch((error) => {
+        console.error('Erreur suppression ancienne couverture', error.message);
+      });
+    }
+
+    await event.populate('organiser', 'firstname lastname avatar');
+    return res.json({ result: true, event });
+  } catch (error) {
+    console.error('Erreur modification événement', error.message);
+    return res.status(500).json({ result: false, error: "Impossible de modifier l'événement." });
+  }
 });
 
 module.exports = router;
