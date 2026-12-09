@@ -11,6 +11,8 @@ const Participant = require('../models/participants');
 const Notification = require('../models/notifications');
 const User = require('../models/users');
 const cloudinary = require('../config/cloudinary');
+const Publication = require('../models/publications');
+const { getEventAccess, MANAGER_ROLES } = require('../modules/eventAccess');
 
 const router = express.Router();
 
@@ -360,6 +362,56 @@ router.put('/:id/participation', async (req, res) => {
       result: false,
       error: 'Impossible de modifier la participation.',
     });
+  }
+});
+
+/* Détail d'un event (écran 5a) : GET /events/:id
+   - event public : visible par tous, même sans compte ; event privé : participants (invité ou accepté) seulement
+   - renvoie l'organisateur (populate), les participants acceptés si showGuestList = true
+     (les gestionnaires les voient toujours), le rôle du user connecté et la dernière publication */
+router.get('/:id', async (req, res) => {
+  try {
+    // Le token est facultatif : sans token, user = null (visiteur d'un event public)
+    const user = await getUserFromHeaders(req.headers);
+    const access = await getEventAccess(req.params.id, user);
+    if (access.error) {
+      return res.status(access.error.status).json({ result: false, error: access.error.message });
+    }
+
+    const { event, myRole, myStatus } = access;
+    const isManager = MANAGER_ROLES.includes(myRole);
+
+    await event.populate('organiser', 'firstname lastname avatar');
+
+    // Participants acceptés, du plus ancien au plus récent (l'organisateur en premier)
+    const accepted = await Participant.find({ event: event._id, status: 'accepted' })
+      .sort({ createdAt: 1 })
+      .select('user role')
+      .populate('user', 'firstname lastname avatar');
+
+    // La liste est masquée aux invités si l'organisateur l'a cachée ; les gestionnaires la voient toujours
+    const participants = event.showGuestList || isManager ? accepted : null;
+
+    const lastPublication = await Publication.findOne({ event: event._id })
+      .sort({ createdAt: -1 })
+      .populate('author', 'firstname lastname avatar');
+
+    // Le token d'invitation ne sert qu'aux gestionnaires : on ne l'envoie pas aux autres
+    const eventData = event.toObject();
+    if (!isManager) delete eventData.inviteToken;
+
+    return res.json({
+      result: true,
+      event: eventData,
+      myRole,
+      myStatus,
+      participants,
+      participantsCount: accepted.length,
+      lastPublication,
+    });
+  } catch (error) {
+    console.error('Erreur détail event', error.message);
+    return res.status(500).json({ result: false, error: "Impossible de charger l'événement." });
   }
 });
 
