@@ -1,0 +1,76 @@
+const express = require('express');
+const getUserFromHeaders = require('../modules/auth');
+const Notification = require('../models/notifications');
+const Participant = require('../models/participants');
+
+const router = express.Router();
+
+router.use(async (req, res, next) => {
+  const user = await getUserFromHeaders(req.headers);
+
+  if (!user) {
+    return res.status(401).json({ result: false, error: 'Non connecté.' });
+  }
+
+  res.locals.recipient = user._id;
+  next();
+});
+
+router.get('/', async (req, res) => {
+  const recipient = res.locals.recipient;
+  const notifications = await Notification.find({ recipient })
+    .sort({ createdAt: -1 })
+    .select('sender event type isRead createdAt')
+    .populate('sender', 'firstname lastname')
+    .populate('event', 'title date')
+    .lean();
+
+  // Une invitation déjà traitée doit afficher son statut quand l'écran se recharge.
+  const invitations = notifications.filter(({ type, event }) => type === 'invitation' && event);
+  if (invitations.length > 0) {
+    const participations = await Participant.find({
+      user: recipient,
+      event: { $in: invitations.map(({ event }) => event._id) },
+    }).select('event status').lean();
+    const statusByEvent = new Map(
+      participations.map(({ event, status }) => [String(event), status]),
+    );
+
+    for (const notification of invitations) {
+      notification.participationStatus = statusByEvent.get(String(notification.event._id)) ?? null;
+    }
+  }
+
+  return res.json({ result: true, notifications });
+});
+
+router.patch('/read-all', async (req, res) => {
+  const result = await Notification.updateMany(
+    { recipient: res.locals.recipient, isRead: false },
+    { $set: { isRead: true } },
+  );
+
+  return res.json({ result: true, modifiedCount: result.modifiedCount });
+});
+
+router.patch('/:id/read', async (req, res) => {
+  const { id } = req.params;
+
+  if (!/^[a-f0-9]{24}$/i.test(id)) {
+    return res.status(400).json({ result: false, error: 'Identifiant de notification invalide.' });
+  }
+
+  const notification = await Notification.findOneAndUpdate(
+    { _id: id, recipient: res.locals.recipient },
+    { $set: { isRead: true } },
+    { returnDocument: 'after' },
+  ).select('_id isRead').lean();
+
+  if (!notification) {
+    return res.status(404).json({ result: false, error: 'Notification introuvable.' });
+  }
+
+  return res.json({ result: true, notification });
+});
+
+module.exports = router;
