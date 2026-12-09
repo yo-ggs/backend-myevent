@@ -15,7 +15,9 @@ router.post('/', async (req, res) => {
   const isVideo = file.mimetype.startsWith('video/');
   const isImage = file.mimetype.startsWith('image/');
   if (!isVideo && !isImage) {
-    return res.status(400).json({ result: false, error: 'Seules les images et vidéos sont acceptées' });
+    return res
+      .status(400)
+      .json({ result: false, error: 'Seules les images et vidéos sont acceptées' });
   }
 
   const extension = path.extname(file.name) || (isVideo ? '.mp4' : '.jpg');
@@ -27,7 +29,9 @@ router.post('/', async (req, res) => {
     const result = await cloudinary.uploader.upload(tmpPath, {
       folder: req.body.folder ? `myevent/${req.body.folder}` : 'myevent',
       resource_type: isVideo ? 'video' : 'image',
-      ...(isImage && { transformation: [{ width: 1600, crop: 'limit', quality: 'auto', fetch_format: 'auto' }] }),
+      ...(isImage && {
+        transformation: [{ width: 1600, crop: 'limit', quality: 'auto', fetch_format: 'auto' }],
+      }),
     });
 
     res.json({

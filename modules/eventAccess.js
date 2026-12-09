@@ -22,7 +22,9 @@ async function getEventAccess(eventId, user) {
   }
 
   // La ligne participants du user connecté pour cet event (s'il y en a une)
-  const participation = user ? await Participant.findOne({ event: event._id, user: user._id }) : null;
+  const participation = user
+    ? await Participant.findOne({ event: event._id, user: user._id })
+    : null;
 
   if (event.visibility === 'private') {
     if (!user) {
