@@ -21,6 +21,9 @@ const router = express.Router();
 // Nom d'un event : 32 caractères maximum (affiché sur 2 lignes de 16 dans l'app)
 const TITLE_MAX = 32;
 
+// Type personnalisé (« Autre ») : 30 caractères maximum, comme dans l'app
+const CUSTOM_TYPE_MAX = 30;
+
 // app.js ajoute le préfixe /api/events. Ici, '/' donne POST /api/events.
 router.post('/', async (req, res) => {
   // 1. Retrouver le créateur grâce au token envoyé dans le header Authorization.
@@ -43,7 +46,9 @@ router.post('/', async (req, res) => {
     !title.trim() ||
     typeof date !== 'string' ||
     Number.isNaN(Date.parse(date)) ||
-    !['anniv', 'mariage', 'apero', 'concert', 'autre'].includes(type) ||
+    typeof type !== 'string' ||
+    !type.trim() ||
+    type.trim().length > CUSTOM_TYPE_MAX ||
     !['inPerson', 'virtual'].includes(format) ||
     !['public', 'private'].includes(visibility) ||
     ![true, false, 'true', 'false'].includes(showGuestList)
@@ -169,6 +174,7 @@ router.post('/', async (req, res) => {
       title: title.trim(),
       date: new Date(date),
       type,
+      type: type.trim(),
       format,
       ...(format === 'inPerson' ? { location } : { onlineUrl: onlineUrl.trim() }),
       visibility,
@@ -613,7 +619,11 @@ router.put('/:id', async (req, res) => {
       return invalid(`Le nom ne doit pas dépasser ${TITLE_MAX} caractères.`);
     if (date !== undefined && (typeof date !== 'string' || Number.isNaN(Date.parse(date))))
       return invalid('Date invalide.');
-    if (type !== undefined && !TYPES.includes(type)) return invalid('Type d’événement invalide.');
+    if (
+      type !== undefined &&
+      (typeof type !== 'string' || !type.trim() || type.trim().length > CUSTOM_TYPE_MAX)
+    )
+      return invalid('Type d’événement invalide.');
     if (visibility !== undefined && !VISIBILITIES.includes(visibility))
       return invalid('Visibilité invalide.');
     if (
