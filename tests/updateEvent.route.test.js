@@ -179,6 +179,7 @@ describe('PUT /events/:id', () => {
     const { event, organiserAuth } = await setup();
     for (const body of [
       { title: '  ' },
+      { title: 'a'.repeat(33) }, // 32 caractères maximum (2 lignes de 16 dans l'app)
       { type: 'soiree' },
       { date: 'pas une date' },
       { visibility: 'secret' },

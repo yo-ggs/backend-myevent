@@ -88,6 +88,23 @@ describe('POST /events', () => {
     expect(await Event.countDocuments()).toBe(0);
   });
 
+  it('refuse un nom de plus de 32 caractères (400), accepte 32 tout juste', async () => {
+    const { auth } = await createLoggedUser();
+
+    const tropLong = await request(app)
+      .post('/events')
+      .set(auth)
+      .send({ ...newEventBody, title: 'a'.repeat(33) });
+    expect(tropLong.statusCode).toBe(400);
+    expect(await Event.countDocuments()).toBe(0);
+
+    const pile = await request(app)
+      .post('/events')
+      .set(auth)
+      .send({ ...newEventBody, title: 'a'.repeat(32) });
+    expect(pile.statusCode).toBe(201);
+  });
+
   it('refuse un utilisateur non connecté (401)', async () => {
     const res = await request(app).post('/events').send(newEventBody);
     expect(res.statusCode).toBe(401);

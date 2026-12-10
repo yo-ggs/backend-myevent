@@ -18,6 +18,9 @@ const geocodeAddress = require('../modules/geocode');
 
 const router = express.Router();
 
+// Nom d'un event : 32 caractères maximum (affiché sur 2 lignes de 16 dans l'app)
+const TITLE_MAX = 32;
+
 // app.js ajoute le préfixe /api/events. Ici, '/' donne POST /api/events.
 router.post('/', async (req, res) => {
   // 1. Retrouver le créateur grâce au token envoyé dans le header Authorization.
@@ -48,6 +51,13 @@ router.post('/', async (req, res) => {
     return res.status(400).json({
       result: false,
       error: 'Vérifie les champs obligatoires de ton événement.',
+    });
+  }
+
+  if (title.trim().length > TITLE_MAX) {
+    return res.status(400).json({
+      result: false,
+      error: `Le nom ne doit pas dépasser ${TITLE_MAX} caractères.`,
     });
   }
 
@@ -599,6 +609,8 @@ router.put('/:id', async (req, res) => {
 
     if (title !== undefined && (typeof title !== 'string' || !title.trim()))
       return invalid('Le nom ne peut pas être vide.');
+    if (title !== undefined && title.trim().length > TITLE_MAX)
+      return invalid(`Le nom ne doit pas dépasser ${TITLE_MAX} caractères.`);
     if (date !== undefined && (typeof date !== 'string' || Number.isNaN(Date.parse(date))))
       return invalid('Date invalide.');
     if (type !== undefined && !TYPES.includes(type)) return invalid('Type d’événement invalide.');
