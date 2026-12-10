@@ -36,6 +36,11 @@ const notificationSchema = new mongoose.Schema({
   },
 });
 
+notificationSchema.index(
+  { recipient: 1, event: 1, type: 1 },
+  { unique: true, partialFilterExpression: { type: 'reminder' } },
+);
+
 const Notification = mongoose.model('notifications', notificationSchema);
 
 module.exports = Notification;

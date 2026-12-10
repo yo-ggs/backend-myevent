@@ -110,6 +110,30 @@ describe('POST /events', () => {
     expect(res.statusCode).toBe(401);
     expect(res.body.result).toBe(false);
   });
+
+  it('type « autre » → enregistre la précision (customType)', async () => {
+    const { auth } = await createLoggedUser();
+
+    const res = await request(app)
+      .post('/events')
+      .set(auth)
+      .send({ ...newEventBody, type: 'autre', customType: '  Baptême  ' });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.body.event).toMatchObject({ type: 'autre', customType: 'Baptême' }); // espaces retirés
+  });
+
+  it('type « autre » sans précision → 400', async () => {
+    const { auth } = await createLoggedUser();
+
+    const res = await request(app)
+      .post('/events')
+      .set(auth)
+      .send({ ...newEventBody, type: 'autre' });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.result).toBe(false);
+  });
 });
 
 describe('POST /events/:eventId/join', () => {
