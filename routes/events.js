@@ -332,6 +332,111 @@ router.get('/:id/participants', async (req, res) => {
   }
 });
 
+/* Changer le rôle d'un participant (écran 04a « Ajout de coorganisateur »).
+   - l'organisateur change tous les rôles, et peut transmettre son rôle à un coorganisateur (admin) :
+     ce coorganisateur devient organisateur, et l'ancien organisateur devient coorganisateur
+   - un coorganisateur (admin) change les rôles des éditeurs et des invités,
+     jamais celui de l'organisateur ni celui d'un autre coorganisateur
+   - un éditeur ou un invité ne peut rien changer
+   - personne ne change son propre rôle (l'organisateur transmet le sien) */
+const ROLES_ATTRIBUABLES = ['admin', 'editor', 'guest'];
+
+router.put('/:id/participants/:userId/role', async (req, res) => {
+  try {
+    // 1. Qui fait la demande ?
+    const user = await getUserFromHeaders(req.headers);
+    if (!user) {
+      return res.status(401).json({ result: false, error: 'Non connecté.' });
+    }
+
+    // 2. L'event existe-t-il ?
+    const { id: eventId, userId } = req.params;
+    const event = mongoose.isValidObjectId(eventId) ? await Event.findById(eventId) : null;
+    if (!event) {
+      return res.status(404).json({ result: false, error: 'Event introuvable.' });
+    }
+
+    // 3. Le rôle demandé est-il valide ? (« organiser » = transmettre son rôle)
+    const { role } = req.body ?? {};
+    if (![...ROLES_ATTRIBUABLES, 'organiser'].includes(role)) {
+      return res.status(400).json({ result: false, error: 'Rôle invalide.' });
+    }
+
+    // 4. Le user connecté a-t-il le droit ? Organisateur ou coorganisateur, rôle accepté
+    const me = await Participant.findOne({ event: event._id, user: user._id, status: 'accepted' });
+    if (!me || !['organiser', 'admin'].includes(me.role)) {
+      return res.status(403).json({
+        result: false,
+        error: "Seuls l'organisateur et les coorganisateurs peuvent changer les rôles.",
+      });
+    }
+    if (String(user._id) === String(userId)) {
+      return res
+        .status(403)
+        .json({ result: false, error: 'Tu ne peux pas changer ton propre rôle.' });
+    }
+
+    // 5. La personne visée participe-t-elle à l'event (invitation acceptée) ?
+    const target = mongoose.isValidObjectId(userId)
+      ? await Participant.findOne({ event: event._id, user: userId })
+      : null;
+    if (!target) {
+      return res.status(404).json({ result: false, error: 'Participant introuvable.' });
+    }
+    if (target.status !== 'accepted') {
+      return res.status(400).json({
+        result: false,
+        error: "Ce participant n'a pas encore accepté l'invitation.",
+      });
+    }
+
+    // 6. On ne touche jamais au rôle de l'organisateur, ni (pour un coorganisateur) à un autre coorganisateur
+    if (target.role === 'organiser') {
+      return res
+        .status(403)
+        .json({ result: false, error: "Impossible de retirer son rôle à l'organisateur." });
+    }
+    if (me.role === 'admin' && target.role === 'admin') {
+      return res.status(403).json({
+        result: false,
+        error: 'Un coorganisateur ne peut pas modifier un autre coorganisateur.',
+      });
+    }
+
+    // 7. Transmettre le rôle d'organisateur : seulement l'organisateur, et seulement à un coorganisateur
+    if (role === 'organiser') {
+      if (me.role !== 'organiser') {
+        return res
+          .status(403)
+          .json({ result: false, error: "Seul l'organisateur peut transmettre son rôle." });
+      }
+      if (target.role !== 'admin') {
+        return res.status(400).json({
+          result: false,
+          error: "Le rôle d'organisateur se transmet à un coorganisateur.",
+        });
+      }
+      target.role = 'organiser';
+      me.role = 'admin';
+      await target.save();
+      await me.save();
+      // Le nouvel organisateur devient aussi l'organisateur de l'event (il pourra le supprimer)
+      await Event.updateOne({ _id: event._id }, { organiser: target.user });
+      return res.json({
+        result: true,
+        participant: { user: target.user, role: target.role },
+        myRole: me.role,
+      });
+    }
+
+    // 8. Changement simple : admin, editor ou guest
+    target.role = role;
+    await target.save();
+    return res.json({ result: true, participant: { user: target.user, role: target.role } });
+  } catch (error) {
+    return res.status(500).json({ result: false, error: error.message });
+  }
+});
 // notif accept ou decline
 router.put('/:id/participation', async (req, res) => {
   const user = await getUserFromHeaders(req.headers);
@@ -678,7 +783,8 @@ router.put('/:id', async (req, res) => {
     if (date !== undefined) event.date = new Date(date);
     if (type !== undefined) event.type = type;
     if (visibility !== undefined) event.visibility = visibility;
-    if (showGuestList !== undefined) event.showGuestList = showGuestList === true || showGuestList === 'true';
+    if (showGuestList !== undefined)
+      event.showGuestList = showGuestList === true || showGuestList === 'true';
     if (description !== undefined) event.description = description.trim();
     if (onlineUrl !== undefined) event.onlineUrl = onlineUrl.trim();
 
@@ -707,17 +813,23 @@ router.delete('/:id/participation', async (req, res) => {
   try {
     const user = await getUserFromHeaders(req.headers);
     if (!user) {
-      return res.status(401).json({ result: false, error: 'Tu dois être connecté pour quitter un événement.' });
+      return res
+        .status(401)
+        .json({ result: false, error: 'Tu dois être connecté pour quitter un événement.' });
     }
 
-    const event = mongoose.isValidObjectId(req.params.id) ? await Event.findById(req.params.id) : null;
+    const event = mongoose.isValidObjectId(req.params.id)
+      ? await Event.findById(req.params.id)
+      : null;
     if (!event) {
       return res.status(404).json({ result: false, error: 'Événement introuvable.' });
     }
 
     const participation = await Participant.findOne({ event: event._id, user: user._id });
     if (!participation) {
-      return res.status(404).json({ result: false, error: 'Tu ne fais pas partie de cet événement.' });
+      return res
+        .status(404)
+        .json({ result: false, error: 'Tu ne fais pas partie de cet événement.' });
     }
     if (participation.role === 'organiser') {
       return res.status(403).json({
@@ -731,6 +843,57 @@ router.delete('/:id/participation', async (req, res) => {
   } catch (error) {
     console.error('Erreur quitter événement', error.message);
     return res.status(500).json({ result: false, error: "Impossible de quitter l'événement." });
+  }
+});
+
+/* Rejoindre un event public (contrat : docs/api.md).
+   Crée une ligne participants : invité (guest), invitation acceptée. Prévient l'organisateur. */
+router.post('/:id/join', async (req, res) => {
+  try {
+    const user = await getUserFromHeaders(req.headers);
+    if (!user) {
+      return res.status(401).json({ result: false, error: 'Non connecté.' });
+    }
+
+    const eventId = req.params.id;
+    const event = mongoose.isValidObjectId(eventId) ? await Event.findById(eventId) : null;
+    if (!event) {
+      return res.status(404).json({ result: false, error: 'Event introuvable.' });
+    }
+
+    // Un event privé se rejoint seulement sur invitation
+    if (event.visibility === 'private') {
+      return res
+        .status(403)
+        .json({ result: false, error: 'Cet event est privé : il faut une invitation.' });
+    }
+
+    // Déjà une ligne participants (invité, accepté ou refusé) → 409
+    const existing = await Participant.findOne({ event: event._id, user: user._id });
+    if (existing) {
+      return res.status(409).json({ result: false, error: 'Tu participes déjà à cet event.' });
+    }
+
+    await Participant.create({
+      event: event._id,
+      user: user._id,
+      role: 'guest',
+      status: 'accepted',
+    });
+
+    // Notification « joined » pour l'organisateur (comme quand un invité accepte)
+    if (String(event.organiser) !== String(user._id)) {
+      await Notification.create({
+        recipient: event.organiser,
+        sender: user._id,
+        event: event._id,
+        type: 'joined',
+      });
+    }
+
+    return res.json({ result: true });
+  } catch (error) {
+    return res.status(500).json({ result: false, error: error.message });
   }
 });
 
