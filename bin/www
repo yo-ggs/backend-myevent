@@ -10,6 +10,9 @@ require('../models/connection');
 var app = require('../app');
 var debug = require('debug')('backend-myevent:server');
 var http = require('http');
+const mongoose = require('mongoose');
+const Notification = require('../models/notifications');
+const sendEventReminders = require('../jobs/sendEventReminders');
 
 /**
  * Get port from environment and store in Express.
@@ -90,4 +93,44 @@ function onListening() {
     ? 'pipe ' + addr
     : 'port ' + addr.port;
   debug('Listening on ' + bind);
+  scheduleEventReminders();
+}
+
+// Attendre MongoDB au démarrage, puis relancer toutes les heures.
+function scheduleEventReminders() {
+  const connection = mongoose.connection;
+  const intervalMs = 60 * 60 * 1000;
+  let running = false;
+  let indexesReady = false;
+
+  async function runReminders() {
+    if (running || connection.readyState !== 1) return;
+    running = true;
+
+    try {
+      if (!indexesReady) {
+        await Notification.createIndexes();
+        indexesReady = true;
+      }
+      const count = await sendEventReminders();
+      console.log(`Rappels créés : ${count}`);
+    } catch (error) {
+      console.error('Échec de la génération des rappels :', error.message);
+    } finally {
+      running = false;
+    }
+  }
+
+  if (connection.readyState === 1) {
+    void runReminders();
+  } else {
+    connection.once('connected', runReminders);
+  }
+
+  const timer = setInterval(runReminders, intervalMs);
+  timer.unref();
+  server.once('close', () => {
+    clearInterval(timer);
+    connection.removeListener('connected', runReminders);
+  });
 }
