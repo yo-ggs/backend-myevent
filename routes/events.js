@@ -414,15 +414,15 @@ router.get('/me', async (req, res) => {
     });
   }
 
-  // Retrouver les événements où ma participation est acceptée.
+  // Inclure aussi les invitations qui attendent une réponse.
   const participations = await Participant.find({
     user: user._id,
-    status: 'accepted',
+    status: { $in: ['invited', 'accepted'] },
   })
-    .select('event')
+    .select('event role status')
     .populate({
       path: 'event',
-      select: 'title date format location onlineUrl organiser',
+      select: 'title date format location onlineUrl organiser coverImage.url',
       populate: {
         path: 'organiser',
         select: 'firstname lastname',
@@ -433,8 +433,8 @@ router.get('/me', async (req, res) => {
   // Après populate, la date se trouve dans chaque événement.
   // Une référence à un événement supprimé peut donner event: null.
   const events = participations
-    .map(({ event }) => event)
-    .filter((event) => event != null)
+    .filter(({ event }) => event != null)
+    .map(({ event, role, status }) => ({ ...event, myRole: role, myStatus: status }))
     .sort((a, b) => {
       const firstDate = a.date?.getTime() ?? Infinity;
       const secondDate = b.date?.getTime() ?? Infinity;
