@@ -335,6 +335,129 @@ describe('POST /users/signin', () => {
   });
 });
 
+describe('PUT /users/me', () => {
+  it('modifie le prénom et le nom, et renvoie le user mis à jour', async () => {
+    const { user, auth } = await createLoggedUser();
+
+    const res = await request(app)
+      .put('/users/me')
+      .set(auth)
+      .send({ firstname: 'Alicia', lastname: 'Dupont' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.result).toBe(true);
+    expect(res.body.user).toMatchObject({
+      id: user.id,
+      firstname: 'Alicia',
+      lastname: 'Dupont',
+      email: user.email,
+    });
+    expect(res.body.user.password).toBeUndefined();
+    expect(res.body.user.token).toBeUndefined();
+
+    const inDb = await User.findById(user._id);
+    expect(inDb.firstname).toBe('Alicia');
+    expect(inDb.lastname).toBe('Dupont');
+  });
+
+  it('retire les espaces avant et après', async () => {
+    const { user, auth } = await createLoggedUser();
+
+    await request(app)
+      .put('/users/me')
+      .set(auth)
+      .send({ firstname: '  Alicia ', lastname: ' Dupont  ' });
+
+    const inDb = await User.findById(user._id);
+    expect(inDb.firstname).toBe('Alicia');
+    expect(inDb.lastname).toBe('Dupont');
+  });
+
+  it('ne modifie pas les autres champs (email, token…)', async () => {
+    const { user, auth } = await createLoggedUser();
+
+    await request(app)
+      .put('/users/me')
+      .set(auth)
+      .send({ firstname: 'Alicia', lastname: 'Dupont', email: 'pirate@test.fr', token: 'autre' });
+
+    const inDb = await User.findById(user._id);
+    expect(inDb.email).toBe(user.email);
+    expect(inDb.token).toBe('token-test');
+  });
+
+  it.each([
+    ['prénom absent', { lastname: 'Dupont' }],
+    ['nom absent', { firstname: 'Alicia' }],
+    ['prénom vide (que des espaces)', { firstname: '   ', lastname: 'Dupont' }],
+  ])('refuse une requête invalide : %s (400)', async (_cas, body) => {
+    const { user, auth } = await createLoggedUser();
+
+    const res = await request(app).put('/users/me').set(auth).send(body);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.result).toBe(false);
+    const inDb = await User.findById(user._id);
+    expect(inDb.firstname).toBe('Test'); // rien n'a changé
+  });
+
+  it('refuse un utilisateur non connecté (401)', async () => {
+    const res = await request(app)
+      .put('/users/me')
+      .send({ firstname: 'Alicia', lastname: 'Dupont' });
+
+    expect(res.statusCode).toBe(401);
+    expect(res.body.result).toBe(false);
+  });
+});
+
+describe('POST /users/signout', () => {
+  it('remplace le token : l’ancien ne permet plus d’accéder aux routes protégées', async () => {
+    const { user, auth } = await createLoggedUser();
+
+    const res = await request(app).post('/users/signout').set(auth);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.result).toBe(true);
+
+    // l'ancien token est refusé
+    const me = await request(app).get('/users/me').set(auth);
+    expect(me.statusCode).toBe(401);
+
+    // un nouveau token a été enregistré en base
+    const inDb = await User.findById(user._id);
+    expect(inDb.token).toBeDefined();
+    expect(inDb.token).not.toBe('token-test');
+  });
+
+  it('permet de se reconnecter ensuite avec email et mot de passe', async () => {
+    const { user, auth } = await createLoggedUser();
+    user.password = bcrypt.hashSync('motdepasse', 10);
+    user.isVerified = true;
+    await user.save();
+    await request(app).post('/users/signout').set(auth);
+
+    const res = await request(app)
+      .post('/users/signin')
+      .send({ email: user.email, password: 'motdepasse' });
+
+    expect(res.statusCode).toBe(200);
+    // le token renvoyé par signin est le nouveau, et il fonctionne
+    expect(res.body.token).not.toBe('token-test');
+    const me = await request(app)
+      .get('/users/me')
+      .set({ Authorization: `Bearer ${res.body.token}` });
+    expect(me.statusCode).toBe(200);
+  });
+
+  it('refuse un utilisateur non connecté (401)', async () => {
+    const res = await request(app).post('/users/signout');
+
+    expect(res.statusCode).toBe(401);
+    expect(res.body.result).toBe(false);
+  });
+});
+
 describe('GET /users/search', () => {
   let auth;
   const add = (firstname, lastname) =>

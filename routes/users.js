@@ -171,6 +171,17 @@ router.post('/signin', async (req, res) => {
   }
 });
 
+/* Se déconnecter : un nouveau token remplace l'ancien, qui ne marche plus */
+router.post('/signout', async (req, res) => {
+  const user = await getUserFromHeaders(req.headers);
+  if (!user) {
+    return res.status(401).json({ result: false, error: 'Non connecté.' });
+  }
+  // le nouveau token sera renvoyé à la prochaine connexion (signin)
+  await User.updateOne({ _id: user._id }, { token: uid2(32) });
+  return res.json({ result: true });
+});
+
 /* Infos du user connecté (utilisée par l'écran de validation pour savoir si isVerified est passé à true) */
 router.get('/me', async (req, res) => {
   //retrouve le user connecté grâce au header Authorization: Bearer <token>
@@ -200,6 +211,35 @@ router.get('/me', async (req, res) => {
     stats: {
       created,
       participations,
+    },
+  });
+});
+
+/* Modifier son prénom et son nom (modale « Modifier » du Profil) */
+router.put('/me', async (req, res) => {
+  const user = await getUserFromHeaders(req.headers);
+  if (!user) {
+    return res.status(401).json({ result: false, error: 'Non connecté.' });
+  }
+
+  // ?. : si le champ est absent, on obtient undefined au lieu d'une erreur
+  const firstname = req.body?.firstname?.trim();
+  const lastname = req.body?.lastname?.trim();
+  if (!firstname || !lastname) {
+    return res.status(400).json({ result: false, error: 'Prénom et nom obligatoires.' });
+  }
+
+  // on ne met à jour QUE ces deux champs (email, token… sont ignorés)
+  await User.updateOne({ _id: user._id }, { firstname, lastname });
+
+  return res.json({
+    result: true,
+    user: {
+      id: user.id,
+      firstname,
+      lastname,
+      email: user.email,
+      avatar: user.avatar,
     },
   });
 });

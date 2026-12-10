@@ -30,6 +30,8 @@ URL de base en local : `http://localhost:3000`
 | GET | `/users/me` | Infos du user connecté, dont `isVerified`, et compteurs de l'écran Profil (`stats`) | Oui | ✅ |
 | POST | `/users/signin` | Se connecter | Non | ✅ |
 | GET | `/users/search` | Chercher des users par prénom ou nom (écran Inviter) | Oui | ✅ |
+| POST | `/users/signout` | Se déconnecter (remplace le token) | Oui | ✅ |
+| PUT | `/users/me` | Modifier son prénom et son nom | Oui | ✅ |
 | POST | `/events` | Créer un event | Oui | ✅ |
 | POST | `/events/:eventId/join` | Rejoindre un event public | Oui | 🔴 à coder (test prêt) |
 | POST | `/events/:eventId/invite` | Inviter des users (lignes participants + notifications) | Oui | ✅ |
@@ -167,6 +169,36 @@ Le mot de passe et le `verificationToken` ne sont jamais renvoyés.
 |---|---|---|
 | 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
 
+### PUT /users/me
+
+Modifie le prénom et le nom du user connecté (modale « Modifier » de l'écran Profil). Les espaces avant et après sont retirés. Les autres champs envoyés (email, mot de passe…) sont ignorés : ils ont leurs propres routes.
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Body** (JSON) : `firstname`, `lastname` (obligatoires, non vides)
+
+**Réponse 200** : le user mis à jour, même format que `signin`, pour remplacer le profil dans Redux
+
+```json
+{
+  "result": true,
+  "user": {
+    "id": "665f...",
+    "firstname": "Alicia",
+    "lastname": "Dupont",
+    "email": "alice@test.fr",
+    "avatar": { "url": "https://res.cloudinary.com/...", "publicId": "abc123" }
+  }
+}
+```
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 400 | `{ "result": false, "error": "Prénom et nom obligatoires." }` | Prénom ou nom absent ou vide |
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+
 ### GET /users/search
 
 Cherche des users par prénom ou nom (écran 04c « Inviter »). Dès la 1ʳᵉ lettre, chaque mot tapé doit être le **début** du prénom ou du nom (« bob ma » trouve Bob Martin, « pierre » trouve Jean-Pierre). Les accents et la casse sont ignorés. Le user connecté n'apparaît jamais. Résultats triés par prénom puis nom, **10 au maximum**.
@@ -213,6 +245,26 @@ L'e-mail, le mot de passe et le token ne sont jamais renvoyés.
 | Code | Cas |
 |---|---|
 | 401 | Email inconnu ou mauvais mot de passe |
+
+### POST /users/signout
+
+Déconnexion : remplace le token du user par un nouveau. L'ancien token ne marche plus (toutes les routes protégées répondent 401 avec lui), même s'il a été copié ailleurs. Le nouveau token n'est pas renvoyé : le user le récupère à sa prochaine connexion (`POST /users/signin` renvoie toujours le token en base).
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Body** : aucun
+
+**Réponse 200**
+
+```json
+{ "result": true }
+```
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
 
 ---
 
