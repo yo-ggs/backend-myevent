@@ -9,7 +9,7 @@ const MANAGER_ROLES = ['organiser', 'admin', 'editor'];
 /**
  * Vérifie qu'un utilisateur (ou un visiteur non connecté, user = null) peut voir un event.
  * - event public : visible par tous
- * - event privé : il faut être connecté et présent dans participants (invité ou accepté, pas refusé)
+ * - event privé : il faut être connecté et présent dans participants (quel que soit le statut)
  *
  * Renvoie soit { error: { status, message } }, soit { event, participation, myRole, myStatus }.
  * myRole n'est rempli que si l'invitation est acceptée (même règle que POST /events/:id/invite).
@@ -30,7 +30,9 @@ async function getEventAccess(eventId, user) {
     if (!user) {
       return { error: { status: 401, message: 'Connecte-toi pour voir cet événement.' } };
     }
-    if (!participation || participation.status === 'declined') {
+    // Toute personne présente dans participants voit l'event : acceptée, en attente,
+    // ou « je ne participe pas pour l'instant » (declined). Quitter l'event supprime la ligne.
+    if (!participation) {
       return { error: { status: 403, message: "Tu n'as pas accès à cet événement." } };
     }
   }

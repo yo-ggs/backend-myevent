@@ -395,20 +395,42 @@ describe('GET /events/:eventId/participants', () => {
     expect(res.statusCode).toBe(401);
   });
 
-  it('refuse un guest (403)', async () => {
+  it.each(['accepted', 'declined', 'invited'])(
+    'liste visible (showGuestList) : un guest %s voit tous les participants avec leur statut',
+    async (status) => {
+      const { event } = await createEventWithOrganiser();
+      await Event.updateOne({ _id: event._id }, { showGuestList: true });
+      const { user: guest, auth } = await createLoggedUser(`guest-${status}`);
+      await Participant.create({ event: event._id, user: guest._id, role: 'guest', status });
+
+      const res = await request(app).get(`/events/${event._id}/participants`).set(auth);
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body.participants).toHaveLength(2);
+      expect(res.body.participants.map((p) => p.status).sort()).toEqual(['accepted', status].sort());
+    },
+  );
+
+  it("liste masquée par l'organisateur (showGuestList = false) : un guest est refusé (403)", async () => {
     const { event } = await createEventWithOrganiser();
+    await Event.updateOne({ _id: event._id }, { showGuestList: false });
     const { user: guest, auth } = await createLoggedUser('guest');
-    await Participant.create({
-      event: event._id,
-      user: guest._id,
-      role: 'guest',
-      status: 'accepted',
-    });
+    await Participant.create({ event: event._id, user: guest._id, role: 'guest', status: 'accepted' });
 
     const res = await request(app).get(`/events/${event._id}/participants`).set(auth);
 
     expect(res.statusCode).toBe(403);
     expect(res.body.result).toBe(false);
+  });
+
+  it("refuse un utilisateur qui ne fait pas partie de l'event (403), même si la liste est visible", async () => {
+    const { event } = await createEventWithOrganiser();
+    await Event.updateOne({ _id: event._id }, { showGuestList: true });
+    const { auth } = await createLoggedUser('inconnu');
+
+    const res = await request(app).get(`/events/${event._id}/participants`).set(auth);
+
+    expect(res.statusCode).toBe(403);
   });
 
   it("renvoie 404 si l'event n'existe pas ou si l'id est mal formé", async () => {

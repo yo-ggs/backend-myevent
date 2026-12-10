@@ -92,13 +92,15 @@ describe('GET /events/:id', () => {
     expect(res.body.myStatus).toBe('invited');
   });
 
-  it("event privé : refusé à un invité qui a refusé l'invitation (403)", async () => {
+  it("event privé : un participant « je ne participe pas » (declined) garde l'accès, sans rôle actif", async () => {
     const { event } = await createEvent({ visibility: 'private' });
-    const { auth } = await addParticipant(event, 'token-refus', 'guest', 'declined');
+    const { auth } = await addParticipant(event, 'token-pas-sur', 'guest', 'declined');
 
     const res = await request(app).get(`/events/${event._id}`).set(auth);
 
-    expect(res.statusCode).toBe(403);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.myStatus).toBe('declined');
+    expect(res.body.myRole).toBeNull(); // il pourra repasser à « je participe »
   });
 
   it('renvoie le rôle du user connecté', async () => {

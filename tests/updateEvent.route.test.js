@@ -119,6 +119,18 @@ describe('PUT /events/:id', () => {
     },
   );
 
+  it("modifie le réglage « Afficher la liste des invités » (showGuestList)", async () => {
+    const { event, organiserAuth } = await setup();
+
+    const res = await update(event, organiserAuth, { showGuestList: false });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.event.showGuestList).toBe(false);
+    expect((await Event.findById(event._id)).showGuestList).toBe(false);
+    // une valeur qui n'est pas un booléen est refusée
+    expect((await update(event, organiserAuth, { showGuestList: 'peut-être' })).statusCode).toBe(400);
+  });
+
   it('ne modifie que les champs envoyés', async () => {
     const { event, organiserAuth } = await setup();
 

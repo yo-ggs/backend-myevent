@@ -310,16 +310,15 @@ router.get('/:id/participants', async (req, res) => {
       return res.status(404).json({ result: false, error: 'Event introuvable.' });
     }
 
-    // Même règle que pour inviter : organiser, admin ou editor, rôle accepté
-    const me = await Participant.findOne({
-      event: event._id,
-      user: user._id,
-      status: 'accepted',
-    });
-    if (!me || !ROLES_QUI_GERENT.includes(me.role)) {
+    // Qui peut voir la liste (écran « Les invités » et écran Inviter) :
+    // - organiser, admin, editor (rôle accepté) : toujours
+    // - les autres participants, quel que soit leur statut : seulement si l'organisateur l'a laissée visible
+    const me = await Participant.findOne({ event: event._id, user: user._id });
+    const isManager = me?.status === 'accepted' && ROLES_QUI_GERENT.includes(me.role);
+    if (!me || (!isManager && !event.showGuestList)) {
       return res.status(403).json({
         result: false,
-        error: "Seuls l'organisateur, les admins et les éditeurs peuvent voir la liste.",
+        error: "Tu n'as pas accès à la liste des invités de cet événement.",
       });
     }
 
@@ -610,7 +609,8 @@ router.put('/:id', async (req, res) => {
     }
 
     // 4. Vérifier les champs envoyés (un champ absent n'est pas modifié)
-    const { title, date, type, description, visibility, address, onlineUrl } = req.body ?? {};
+    const { title, date, type, description, visibility, address, onlineUrl, showGuestList } =
+      req.body ?? {};
     const invalid = (error) => res.status(400).json({ result: false, error });
 
     if (title !== undefined && (typeof title !== 'string' || !title.trim()))
@@ -626,6 +626,9 @@ router.put('/:id', async (req, res) => {
       return invalid('Type d’événement invalide.');
     if (visibility !== undefined && !VISIBILITIES.includes(visibility))
       return invalid('Visibilité invalide.');
+    // envoyé en JSON (true / false) ou dans un formulaire ('true' / 'false')
+    if (showGuestList !== undefined && ![true, false, 'true', 'false'].includes(showGuestList))
+      return invalid('showGuestList doit valoir true ou false.');
     if (
       description !== undefined &&
       (typeof description !== 'string' || description.length > 1000)
@@ -675,6 +678,7 @@ router.put('/:id', async (req, res) => {
     if (date !== undefined) event.date = new Date(date);
     if (type !== undefined) event.type = type;
     if (visibility !== undefined) event.visibility = visibility;
+    if (showGuestList !== undefined) event.showGuestList = showGuestList === true || showGuestList === 'true';
     if (description !== undefined) event.description = description.trim();
     if (onlineUrl !== undefined) event.onlineUrl = onlineUrl.trim();
 
@@ -692,6 +696,41 @@ router.put('/:id', async (req, res) => {
   } catch (error) {
     console.error('Erreur modification événement', error.message);
     return res.status(500).json({ result: false, error: "Impossible de modifier l'événement." });
+  }
+});
+
+/* Quitter un event : DELETE /events/:id/participation
+   « Quitter l'événement » (écran 5a) ou « Refuser » une invitation (Notifications) :
+   on ne fait plus partie de l'event, la ligne participants est supprimée (un event privé n'est plus visible).
+   L'organisateur ne peut pas quitter son propre event : il doit le supprimer. */
+router.delete('/:id/participation', async (req, res) => {
+  try {
+    const user = await getUserFromHeaders(req.headers);
+    if (!user) {
+      return res.status(401).json({ result: false, error: 'Tu dois être connecté pour quitter un événement.' });
+    }
+
+    const event = mongoose.isValidObjectId(req.params.id) ? await Event.findById(req.params.id) : null;
+    if (!event) {
+      return res.status(404).json({ result: false, error: 'Événement introuvable.' });
+    }
+
+    const participation = await Participant.findOne({ event: event._id, user: user._id });
+    if (!participation) {
+      return res.status(404).json({ result: false, error: 'Tu ne fais pas partie de cet événement.' });
+    }
+    if (participation.role === 'organiser') {
+      return res.status(403).json({
+        result: false,
+        error: "L'organisateur ne peut pas quitter son événement : il peut le supprimer.",
+      });
+    }
+
+    await Participant.deleteOne({ _id: participation._id });
+    return res.json({ result: true });
+  } catch (error) {
+    console.error('Erreur quitter événement', error.message);
+    return res.status(500).json({ result: false, error: "Impossible de quitter l'événement." });
   }
 });
 
