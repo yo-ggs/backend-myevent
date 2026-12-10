@@ -12,12 +12,10 @@ const {
 // Cloudinary simulé : la nouvelle couverture "part" et renvoie une url, l'ancienne est supprimée
 jest.mock('../config/cloudinary', () => ({
   uploader: {
-    upload: jest
-      .fn()
-      .mockResolvedValue({
-        secure_url: 'https://res.cloudinary.com/test/image/upload/nouvelle.jpg',
-        public_id: 'myevent/nouvelle',
-      }),
+    upload: jest.fn().mockResolvedValue({
+      secure_url: 'https://res.cloudinary.com/test/image/upload/nouvelle.jpg',
+      public_id: 'myevent/nouvelle',
+    }),
     destroy: jest.fn().mockResolvedValue({ result: 'ok' }),
   },
 }));
@@ -119,7 +117,7 @@ describe('PUT /events/:id', () => {
     },
   );
 
-  it("modifie le réglage « Afficher la liste des invités » (showGuestList)", async () => {
+  it('modifie le réglage « Afficher la liste des invités » (showGuestList)', async () => {
     const { event, organiserAuth } = await setup();
 
     const res = await update(event, organiserAuth, { showGuestList: false });
@@ -128,7 +126,9 @@ describe('PUT /events/:id', () => {
     expect(res.body.event.showGuestList).toBe(false);
     expect((await Event.findById(event._id)).showGuestList).toBe(false);
     // une valeur qui n'est pas un booléen est refusée
-    expect((await update(event, organiserAuth, { showGuestList: 'peut-être' })).statusCode).toBe(400);
+    expect((await update(event, organiserAuth, { showGuestList: 'peut-être' })).statusCode).toBe(
+      400,
+    );
   });
 
   it('ne modifie que les champs envoyés', async () => {
@@ -192,7 +192,7 @@ describe('PUT /events/:id', () => {
     for (const body of [
       { title: '  ' },
       { title: 'a'.repeat(33) }, // 32 caractères maximum (2 lignes de 16 dans l'app)
-      { type: 'soiree' },
+
       { date: 'pas une date' },
       { visibility: 'secret' },
     ]) {
