@@ -32,6 +32,7 @@ URL de base en local : `http://localhost:3000`
 | GET | `/users/search` | Chercher des users par prénom ou nom (écran Inviter) | Oui | ✅ |
 | POST | `/users/signout` | Se déconnecter (remplace le token) | Oui | ✅ |
 | PUT | `/users/me` | Modifier son prénom et son nom | Oui | ✅ |
+| PUT | `/users/me/avatar` | Changer sa photo de profil (Cloudinary) | Oui | ✅ |
 | POST | `/events` | Créer un event | Oui | ✅ |
 | POST | `/events/:eventId/join` | Rejoindre un event public | Oui | 🔴 à coder (test prêt) |
 | POST | `/events/:eventId/invite` | Inviter des users (lignes participants + notifications) | Oui | ✅ |
@@ -197,6 +198,36 @@ Modifie le prénom et le nom du user connecté (modale « Modifier » de l'écra
 | Code | Body | Cas |
 |---|---|---|
 | 400 | `{ "result": false, "error": "Prénom et nom obligatoires." }` | Prénom ou nom absent ou vide |
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+
+### PUT /users/me/avatar
+
+Change la photo de profil du user connecté (modale « Modifier » de l'écran Profil). La nouvelle photo est envoyée sur Cloudinary et enregistrée dans `avatar`. **Ensuite seulement**, l'ancienne photo est supprimée de Cloudinary : si l'envoi échoue, le user garde son ancienne photo.
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Body** (multipart/form-data) : `photo` (fichier image, obligatoire), même nom de champ qu'à l'inscription
+
+**Réponse 200** : le user mis à jour, même format que `PUT /users/me`
+
+```json
+{
+  "result": true,
+  "user": {
+    "id": "665f...",
+    "firstname": "Alice",
+    "lastname": "Martin",
+    "email": "alice@test.fr",
+    "avatar": { "url": "https://res.cloudinary.com/...", "publicId": "abc123" }
+  }
+}
+```
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 400 | `{ "result": false, "error": "Une image est obligatoire." }` | Pas de fichier `photo`, ou fichier qui n'est pas une image |
 | 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
 
 ### GET /users/search

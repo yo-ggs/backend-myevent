@@ -244,6 +244,45 @@ router.put('/me', async (req, res) => {
   });
 });
 
+/* Changer sa photo de profil (modale « Modifier » du Profil) */
+router.put('/me/avatar', async (req, res) => {
+  const user = await getUserFromHeaders(req.headers);
+  if (!user) {
+    return res.status(401).json({ result: false, error: 'Non connecté.' });
+  }
+
+  // même nom de champ qu'à l'inscription : « photo »
+  const photo = req.files?.photo;
+  if (!photo || !photo.mimetype.startsWith('image/')) {
+    return res.status(400).json({ result: false, error: 'Une image est obligatoire.' });
+  }
+
+  // envoie la nouvelle photo (même principe qu'à l'inscription)
+  const photoPath = `./tmp/${uniqid()}.jpg`;
+  await photo.mv(photoPath);
+  const image = await cloudinary.uploader.upload(photoPath);
+  fs.unlinkSync(photoPath);
+
+  const avatar = { url: image.secure_url, publicId: image.public_id };
+  await User.updateOne({ _id: user._id }, { avatar });
+
+  // l'ancienne photo n'est supprimée qu'une fois la nouvelle enregistrée
+  if (user.avatar?.publicId) {
+    await cloudinary.uploader.destroy(user.avatar.publicId);
+  }
+
+  return res.json({
+    result: true,
+    user: {
+      id: user.id,
+      firstname: user.firstname,
+      lastname: user.lastname,
+      email: user.email,
+      avatar,
+    },
+  });
+});
+
 // Variantes de chaque lettre : « e » trouve aussi é, è, ê, ë
 const VARIANTS = {
   a: 'aàâäáã',

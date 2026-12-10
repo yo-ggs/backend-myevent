@@ -21,6 +21,7 @@ jest.mock('../config/cloudinary', () => ({
       secure_url: 'https://res.cloudinary.com/demo/avatar.jpg',
       public_id: 'myevent/tests/avatar',
     }),
+    destroy: jest.fn().mockResolvedValue({ result: 'ok' }),
   },
 }));
 
@@ -30,6 +31,7 @@ const app = require('../app');
 const User = require('../models/users');
 const Participant = require('../models/participants');
 const sendVerificationEmail = require('../modules/sendVerificationEmail');
+const cloudinary = require('../config/cloudinary');
 
 const newUser = {
   firstname: 'Alice',
@@ -408,6 +410,98 @@ describe('PUT /users/me', () => {
 
     expect(res.statusCode).toBe(401);
     expect(res.body.result).toBe(false);
+  });
+});
+
+describe('PUT /users/me/avatar', () => {
+  // Fausse photo envoyée comme un vrai formulaire (champ « photo », même nom qu'à l'inscription)
+  const sendPhoto = (auth) =>
+    request(app).put('/users/me/avatar').set(auth).attach('photo', Buffer.from('fake-image'), {
+      filename: 'avatar.jpg',
+      contentType: 'image/jpeg',
+    });
+
+  beforeEach(() => {
+    cloudinary.uploader.upload.mockClear();
+    cloudinary.uploader.destroy.mockClear();
+  });
+
+  it('envoie la photo sur Cloudinary, l’enregistre et renvoie le user mis à jour', async () => {
+    const { user, auth } = await createLoggedUser();
+
+    const res = await sendPhoto(auth);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.result).toBe(true);
+    expect(res.body.user).toMatchObject({
+      id: user.id,
+      firstname: user.firstname,
+      email: user.email,
+      avatar: {
+        url: 'https://res.cloudinary.com/demo/avatar.jpg',
+        publicId: 'myevent/tests/avatar',
+      },
+    });
+    expect(res.body.user.token).toBeUndefined();
+    expect(cloudinary.uploader.upload).toHaveBeenCalledTimes(1);
+
+    const inDb = await User.findById(user._id);
+    expect(inDb.avatar.publicId).toBe('myevent/tests/avatar');
+  });
+
+  it('supprime l’ancienne photo sur Cloudinary', async () => {
+    const { user, auth } = await createLoggedUser();
+    user.avatar = {
+      url: 'https://res.cloudinary.com/demo/ancienne.jpg',
+      publicId: 'myevent/ancienne',
+    };
+    await user.save();
+
+    await sendPhoto(auth);
+
+    expect(cloudinary.uploader.destroy).toHaveBeenCalledWith('myevent/ancienne');
+  });
+
+  it('ne supprime rien sur Cloudinary si le user n’avait pas de photo', async () => {
+    const { auth } = await createLoggedUser();
+
+    await sendPhoto(auth);
+
+    expect(cloudinary.uploader.destroy).not.toHaveBeenCalled();
+  });
+
+  it('refuse une requête sans photo (400)', async () => {
+    const { auth } = await createLoggedUser();
+
+    const res = await request(app).put('/users/me/avatar').set(auth);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.result).toBe(false);
+    expect(cloudinary.uploader.upload).not.toHaveBeenCalled();
+  });
+
+  it('refuse un fichier qui n’est pas une image (400)', async () => {
+    const { auth } = await createLoggedUser();
+
+    const res = await request(app)
+      .put('/users/me/avatar')
+      .set(auth)
+      .attach('photo', Buffer.from('fake-pdf'), {
+        filename: 'cv.pdf',
+        contentType: 'application/pdf',
+      });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.result).toBe(false);
+    expect(cloudinary.uploader.upload).not.toHaveBeenCalled();
+  });
+
+  it('refuse un utilisateur non connecté (401)', async () => {
+    const res = await sendPhoto({});
+
+    expect(res.statusCode).toBe(401);
+    expect(res.body.result).toBe(false);
+    expect(cloudinary.uploader.upload).not.toHaveBeenCalled();
   });
 });
 
