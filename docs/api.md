@@ -27,7 +27,7 @@ URL de base en local : `http://localhost:3000`
 | POST | `/users/signup` | Créer un compte et envoyer l'e-mail de validation | Non | ✅ |
 | GET | `/users/verify/:token` | Valider son adresse e-mail (lien reçu par e-mail) | Non | ✅ |
 | POST | `/users/resend-email` | Renvoyer l'e-mail de validation (nouveau lien) | Oui | ✅ |
-| GET | `/users/me` | Infos du user connecté, dont `isVerified` | Oui | ✅ |
+| GET | `/users/me` | Infos du user connecté, dont `isVerified`, et compteurs de l'écran Profil (`stats`) | Oui | ✅ |
 | POST | `/users/signin` | Se connecter | Non | ✅ |
 | GET | `/users/search` | Chercher des users par prénom ou nom (écran Inviter) | Oui | ✅ |
 | POST | `/events` | Créer un event | Oui | ✅ |
@@ -134,6 +134,11 @@ Renvoie l'e-mail de validation (bouton « Renvoyer l'email » de l'écran 01b2).
 
 Renvoie les infos du user connecté. Utilisée par l'écran « Validation e-mail » du front, qui l'appelle toutes les 3 secondes (polling) pour savoir si `isVerified` est passé à `true` après le clic sur le lien, puis enchaîne sur l'onboarding.
 
+Utilisée aussi par l'écran Profil pour ses deux compteurs (`stats`), calculés dans la collection `participants` :
+
+- `created` : events où le user est `organiser` ;
+- `participations` : events où il a le statut `accepted`, **sans ceux qu'il a créés**. À la création d'un event, l'organisateur est enregistré en `accepted` : sans ce filtre, ses events seraient comptés deux fois. Les co-organisateurs (`admin`, `editor`) sont bien comptés.
+
 **Protégée** : oui (`Authorization: Bearer <token>`)
 
 **Réponse 200**
@@ -149,7 +154,8 @@ Renvoie les infos du user connecté. Utilisée par l'écran « Validation e-mail
     "avatar": { "url": "https://res.cloudinary.com/...", "publicId": "abc123" },
     "isVerified": false,
     "onboardingDone": false
-  }
+  },
+  "stats": { "created": 7, "participations": 23 }
 }
 ```
 

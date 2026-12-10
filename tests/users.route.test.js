@@ -1,5 +1,6 @@
 // Inscription, validation de l'e-mail et connexion (contrat : docs/api.md)
 const request = require('supertest');
+const mongoose = require('mongoose');
 const bcrypt = require('bcrypt');
 const {
   assertTestDatabase,
@@ -27,6 +28,7 @@ assertTestDatabase();
 require('../models/connection'); // la connexion est ouverte par bin/www, que les tests ne lancent pas
 const app = require('../app');
 const User = require('../models/users');
+const Participant = require('../models/participants');
 const sendVerificationEmail = require('../modules/sendVerificationEmail');
 
 const newUser = {
@@ -228,6 +230,31 @@ describe('GET /users/me', () => {
     const res = await request(app).get('/users/me').set(auth);
 
     expect(res.body.user.isVerified).toBe(true);
+  });
+
+  it('renvoie les compteurs : events créés et participations (sans ses propres events)', async () => {
+    const { user, auth } = await createLoggedUser();
+    const eventId = () => new mongoose.Types.ObjectId(); // faux event : countDocuments ne vérifie pas qu'il existe
+    await Participant.insertMany([
+      { event: eventId(), user: user._id, role: 'organiser', status: 'accepted' }, // créé
+      { event: eventId(), user: user._id, role: 'organiser', status: 'accepted' }, // créé
+      { event: eventId(), user: user._id, role: 'guest', status: 'accepted' }, // participation
+      { event: eventId(), user: user._id, role: 'editor', status: 'accepted' }, // participation (co-organisateur)
+      { event: eventId(), user: user._id, role: 'guest', status: 'invited' }, // pas encore accepté
+      { event: eventId(), user: user._id, role: 'guest', status: 'declined' }, // refusé
+    ]);
+
+    const res = await request(app).get('/users/me').set(auth);
+
+    expect(res.body.stats).toEqual({ created: 2, participations: 2 });
+  });
+
+  it('renvoie des compteurs à 0 pour un nouveau compte', async () => {
+    const { auth } = await createLoggedUser();
+
+    const res = await request(app).get('/users/me').set(auth);
+
+    expect(res.body.stats).toEqual({ created: 0, participations: 0 });
   });
 
   it('refuse un utilisateur non connecté (401)', async () => {

@@ -3,6 +3,7 @@ const bcrypt = require('bcrypt');
 const uid2 = require('uid2');
 const uniqid = require('uniqid');
 const fs = require('fs');
+const Participant = require('../models/participants');
 
 const User = require('../models/users');
 const cloudinary = require('../config/cloudinary');
@@ -177,6 +178,14 @@ router.get('/me', async (req, res) => {
   if (!user) {
     return res.status(401).json({ result: false, error: 'Non connecté.' });
   }
+  // Compteurs de l'écran Profil
+  const created = await Participant.countDocuments({ user: user._id, role: 'organiser' });
+  // Events acceptés, sans ceux qu'on a créés (sinon ils seraient comptés deux fois)
+  const participations = await Participant.countDocuments({
+    user: user._id,
+    status: 'accepted',
+    role: { $ne: 'organiser' },
+  });
   return res.json({
     result: true,
     user: {
@@ -187,6 +196,10 @@ router.get('/me', async (req, res) => {
       avatar: user.avatar,
       isVerified: user.isVerified,
       onboardingDone: user.onboardingDone,
+    },
+    stats: {
+      created,
+      participations,
     },
   });
 });
