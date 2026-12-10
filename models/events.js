@@ -9,7 +9,15 @@ const eventSchema = new mongoose.Schema({
 
   type: {
     type: String,
-    enum: ['anniv', 'mariage', 'apero', 'concert', 'autre'],
+    trim: true,
+    maxlength: 30,
+  },
+
+  // Précision quand type vaut 'autre' (ex. « Baptême »)
+  customType: {
+    type: String,
+    trim: true,
+    maxlength: 30,
   },
   date: Date,
   format: {

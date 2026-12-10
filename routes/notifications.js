@@ -53,24 +53,29 @@ router.patch('/read-all', async (req, res) => {
   return res.json({ result: true, modifiedCount: result.modifiedCount });
 });
 
-router.patch('/:id/read', async (req, res) => {
-  const { id } = req.params;
+function setReadState(isRead) {
+  return async (req, res) => {
+    const { id } = req.params;
 
-  if (!/^[a-f0-9]{24}$/i.test(id)) {
-    return res.status(400).json({ result: false, error: 'Identifiant de notification invalide.' });
-  }
+    if (!/^[a-f0-9]{24}$/i.test(id)) {
+      return res.status(400).json({ result: false, error: 'Identifiant de notification invalide.' });
+    }
 
-  const notification = await Notification.findOneAndUpdate(
-    { _id: id, recipient: res.locals.recipient },
-    { $set: { isRead: true } },
-    { returnDocument: 'after' },
-  ).select('_id isRead').lean();
+    const notification = await Notification.findOneAndUpdate(
+      { _id: id, recipient: res.locals.recipient },
+      { $set: { isRead } },
+      { returnDocument: 'after' },
+    ).select('_id isRead').lean();
 
-  if (!notification) {
-    return res.status(404).json({ result: false, error: 'Notification introuvable.' });
-  }
+    if (!notification) {
+      return res.status(404).json({ result: false, error: 'Notification introuvable.' });
+    }
 
-  return res.json({ result: true, notification });
-});
+    return res.json({ result: true, notification });
+  };
+}
+
+router.put('/:id/read', setReadState(true));
+router.patch('/:id/unread', setReadState(false));
 
 module.exports = router;
