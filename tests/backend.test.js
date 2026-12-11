@@ -19,8 +19,8 @@ afterAll(async () => {
   }
 });
 
-test('GET /users répond via Express', async () => {
-  await request(app).get('/users').expect(200);
+test('Express répond (GET /users/me sans token → 401)', async () => {
+  await request(app).get('/users/me').expect(401);
 });
 
 test('le modèle User utilise la base MongoDB temporaire', async () => {
