@@ -283,6 +283,34 @@ router.put('/me/avatar', async (req, res) => {
   });
 });
 
+/* Changer son mot de passe (modale « Modifier mon mot de passe » du Profil) */
+router.put('/me/password', async (req, res) => {
+  const user = await getUserFromHeaders(req.headers);
+  if (!user) {
+    return res.status(401).json({ result: false, error: 'Non connecté.' });
+  }
+
+  const { currentPassword, newPassword } = req.body ?? {};
+  if (!currentPassword || !newPassword) {
+    return res.status(400).json({
+      result: false,
+      error: 'Mot de passe actuel et nouveau mot de passe obligatoires.',
+    });
+  }
+
+  // getUserFromHeaders ne renvoie pas le mot de passe : on relit le user avec son hash
+  const userWithPassword = await User.findById(user._id);
+  if (!bcrypt.compareSync(currentPassword, userWithPassword.password)) {
+    return res.status(403).json({ result: false, error: 'Mot de passe actuel incorrect.' });
+  }
+
+  // même hash qu'à l'inscription
+  const hash = bcrypt.hashSync(newPassword, 10);
+  await User.updateOne({ _id: user._id }, { password: hash });
+
+  return res.json({ result: true });
+});
+
 // Variantes de chaque lettre : « e » trouve aussi é, è, ê, ë
 const VARIANTS = {
   a: 'aàâäáã',

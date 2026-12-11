@@ -33,6 +33,7 @@ URL de base en local : `http://localhost:3000`
 | POST | `/users/signout` | Se déconnecter (remplace le token) | Oui | ✅ |
 | PUT | `/users/me` | Modifier son prénom et son nom | Oui | ✅ |
 | PUT | `/users/me/avatar` | Changer sa photo de profil (Cloudinary) | Oui | ✅ |
+| PUT | `/users/me/password` | Changer son mot de passe (vérifie l'ancien) | Oui | ✅ |
 | POST | `/events` | Créer un event | Oui | ✅ |
 | POST | `/events/:eventId/join` | Rejoindre un event public | Oui | 🔴 à coder (test prêt) |
 | POST | `/events/:eventId/invite` | Inviter des users (lignes participants + notifications) | Oui | ✅ |
@@ -229,6 +230,28 @@ Change la photo de profil du user connecté (modale « Modifier » de l'écran P
 |---|---|---|
 | 400 | `{ "result": false, "error": "Une image est obligatoire." }` | Pas de fichier `photo`, ou fichier qui n'est pas une image |
 | 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+
+### PUT /users/me/password
+
+Change le mot de passe du user connecté (modale « Modifier mon mot de passe » de l'écran Profil). Le mot de passe actuel est vérifié avec bcrypt, puis le nouveau est hashé (bcrypt, 10 tours, comme à l'inscription). Le token ne change pas : le user reste connecté.
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Body** (JSON) : `currentPassword`, `newPassword` (obligatoires, non vides)
+
+**Réponse 200**
+
+```json
+{ "result": true }
+```
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 400 | `{ "result": false, "error": "Mot de passe actuel et nouveau mot de passe obligatoires." }` | Un des deux champs absent ou vide |
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+| 403 | `{ "result": false, "error": "Mot de passe actuel incorrect." }` | Le mot de passe actuel ne correspond pas. Code 403 et non 401, pour ne pas le confondre avec un token invalide |
 
 ### GET /users/search
 

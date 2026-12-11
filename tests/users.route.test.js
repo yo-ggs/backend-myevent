@@ -505,6 +505,95 @@ describe('PUT /users/me/avatar', () => {
   });
 });
 
+describe('PUT /users/me/password', () => {
+  // User connecté avec un vrai mot de passe hashé (createLoggedUser n'en met pas)
+  const createUserWithPassword = async () => {
+    const { user, auth } = await createLoggedUser();
+    user.password = bcrypt.hashSync('ancien-mdp', 10);
+    user.isVerified = true; // pour pouvoir tester signin ensuite
+    await user.save();
+    return { user, auth };
+  };
+
+  const changePassword = (auth, body) =>
+    request(app).put('/users/me/password').set(auth).send(body);
+
+  it('enregistre le nouveau mot de passe, hashé avec bcrypt', async () => {
+    const { user, auth } = await createUserWithPassword();
+
+    const res = await changePassword(auth, {
+      currentPassword: 'ancien-mdp',
+      newPassword: 'nouveau-mdp',
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.result).toBe(true);
+    expect(res.body.password).toBeUndefined();
+
+    const inDb = await User.findById(user._id);
+    expect(inDb.password).not.toBe('nouveau-mdp'); // jamais en clair
+    expect(bcrypt.compareSync('nouveau-mdp', inDb.password)).toBe(true);
+    expect(bcrypt.compareSync('ancien-mdp', inDb.password)).toBe(false);
+  });
+
+  it('après le changement : signin marche avec le nouveau, plus avec l’ancien', async () => {
+    const { user, auth } = await createUserWithPassword();
+    await changePassword(auth, { currentPassword: 'ancien-mdp', newPassword: 'nouveau-mdp' });
+
+    const withNew = await request(app)
+      .post('/users/signin')
+      .send({ email: user.email, password: 'nouveau-mdp' });
+    const withOld = await request(app)
+      .post('/users/signin')
+      .send({ email: user.email, password: 'ancien-mdp' });
+
+    expect(withNew.statusCode).toBe(200);
+    expect(withOld.statusCode).toBe(401);
+  });
+
+  it('refuse un mot de passe actuel incorrect (403) et ne change rien', async () => {
+    const { user, auth } = await createUserWithPassword();
+
+    const res = await changePassword(auth, {
+      currentPassword: 'mauvais-mdp',
+      newPassword: 'nouveau-mdp',
+    });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body.result).toBe(false);
+    const inDb = await User.findById(user._id);
+    expect(bcrypt.compareSync('ancien-mdp', inDb.password)).toBe(true);
+  });
+
+  it.each([
+    ['mot de passe actuel absent', { newPassword: 'nouveau-mdp' }],
+    ['nouveau mot de passe absent', { currentPassword: 'ancien-mdp' }],
+    ['nouveau mot de passe vide', { currentPassword: 'ancien-mdp', newPassword: '' }],
+  ])('refuse une requête invalide : %s (400)', async (_cas, body) => {
+    const { user, auth } = await createUserWithPassword();
+
+    const res = await changePassword(auth, body);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.result).toBe(false);
+    const inDb = await User.findById(user._id);
+    expect(bcrypt.compareSync('ancien-mdp', inDb.password)).toBe(true);
+  });
+
+  it('refuse un utilisateur non connecté (401)', async () => {
+    const res = await changePassword(
+      {},
+      {
+        currentPassword: 'ancien-mdp',
+        newPassword: 'nouveau-mdp',
+      },
+    );
+
+    expect(res.statusCode).toBe(401);
+    expect(res.body.result).toBe(false);
+  });
+});
+
 describe('POST /users/signout', () => {
   it('remplace le token : l’ancien ne permet plus d’accéder aux routes protégées', async () => {
     const { user, auth } = await createLoggedUser();
