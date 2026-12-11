@@ -12,7 +12,7 @@ MongoDB Atlas, manipulée avec Mongoose. Le schéma de référence (avec les rel
 
 | Collection | Fichier | Contenu | Relations |
 |---|---|---|---|
-| `users` | `models/users.js` | Comptes : identité, email, mot de passe hashé, token, avatar, onboarding | — |
+| `users` | `models/users.js` | Comptes : identité, email, mot de passe hashé, token, avatar, onboarding. Changement d'email en attente : `pendingEmail`, `emailChangeToken`, `emailChangeExpires` (24 h), vidés une fois le lien validé | — |
 | `events` | `models/events.js` | Événements : titre, type, date, format, lieu, visibilité, lien d'invitation | `organiser` → users |
 | `participants` | `models/participants.js` | Lien entre un user et un event : rôle et statut d'invitation | `event` → events, `user` → users, `invitedBy` → users |
 | `publications` | `models/publications.js` | Fil d'un event : posts, sondages, comptes à rebours | `event` → events, `author` → users |

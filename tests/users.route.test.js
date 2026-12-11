@@ -10,7 +10,7 @@ const {
 } = require('./setup/db');
 
 // L'envoi d'e-mail est remplacé par une fausse version : aucun vrai e-mail ne part pendant les tests
-jest.mock('../modules/sendVerificationEmail', () =>
+jest.mock('../modules/sendEmail', () =>
   jest.fn().mockResolvedValue({ data: { id: 'email-test' }, error: null }),
 );
 
@@ -30,7 +30,7 @@ require('../models/connection'); // la connexion est ouverte par bin/www, que le
 const app = require('../app');
 const User = require('../models/users');
 const Participant = require('../models/participants');
-const sendVerificationEmail = require('../modules/sendVerificationEmail');
+const sendEmail = require('../modules/sendEmail');
 const cloudinary = require('../config/cloudinary');
 
 const newUser = {
@@ -43,7 +43,7 @@ const newUser = {
 beforeAll(() => User.init()); // construit l'index unique sur email
 beforeEach(async () => {
   await clearDatabase();
-  sendVerificationEmail.mockClear(); // remet à zéro le compteur d'appels entre deux tests
+  sendEmail.mockClear(); // remet à zéro le compteur d'appels entre deux tests
 });
 afterAll(closeDatabase);
 
@@ -89,12 +89,17 @@ describe('POST /users/signup', () => {
     expect(user.verificationToken).toEqual(expect.any(String));
     expect(user.verificationToken).not.toBe(user.token); // différent du token de connexion
 
-    expect(sendVerificationEmail).toHaveBeenCalledWith(newUser.email, user.verificationToken);
+    // e-mail envoyé à l'adresse du compte, avec le lien de validation dans le texte
+    expect(sendEmail).toHaveBeenCalledWith(
+      newUser.email,
+      expect.any(String),
+      expect.stringContaining(`/users/verify/${user.verificationToken}`),
+    );
     expect(JSON.stringify(res.body)).not.toContain(user.verificationToken); // jamais renvoyé au front
   });
 
   it("crée quand même le compte si l'e-mail ne part pas", async () => {
-    sendVerificationEmail.mockResolvedValueOnce({
+    sendEmail.mockResolvedValueOnce({
       data: null,
       error: { message: 'Resend indisponible' },
     });
@@ -120,6 +125,7 @@ describe('POST /users/signup', () => {
   });
 });
 
+// La route est ouverte depuis l'e-mail, dans le navigateur : elle répond par une page HTML
 describe('GET /users/verify/:token', () => {
   it('valide le compte avec le bon token et supprime le token', async () => {
     await request(app).post('/users/signup').send(newUser);
@@ -128,7 +134,8 @@ describe('GET /users/verify/:token', () => {
     const res = await request(app).get(`/users/verify/${verificationToken}`);
 
     expect(res.statusCode).toBe(200);
-    expect(res.body.result).toBe(true);
+    expect(res.headers['content-type']).toMatch(/text\/html/);
+    expect(res.text).toContain('Adresse validée');
     const user = await User.findOne({ email: newUser.email });
     expect(user.isVerified).toBe(true);
     expect(user.verificationToken).toBeUndefined();
@@ -137,7 +144,8 @@ describe('GET /users/verify/:token', () => {
   it('refuse un token inconnu (400)', async () => {
     const res = await request(app).get('/users/verify/token-inconnu');
     expect(res.statusCode).toBe(400);
-    expect(res.body.result).toBe(false);
+    expect(res.headers['content-type']).toMatch(/text\/html/);
+    expect(res.text).toContain('Lien invalide');
   });
 
   it('refuse un lien déjà utilisé (400)', async () => {
@@ -148,7 +156,7 @@ describe('GET /users/verify/:token', () => {
     const res = await request(app).get(`/users/verify/${verificationToken}`);
 
     expect(res.statusCode).toBe(400);
-    expect(res.body.result).toBe(false);
+    expect(res.text).toContain('Lien invalide');
   });
 });
 
@@ -165,7 +173,11 @@ describe('POST /users/resend-email', () => {
     const updated = await User.findById(user._id);
     expect(updated.verificationToken).toEqual(expect.any(String));
     expect(updated.verificationToken).not.toBe('ancien-token');
-    expect(sendVerificationEmail).toHaveBeenCalledWith(user.email, updated.verificationToken);
+    expect(sendEmail).toHaveBeenCalledWith(
+      user.email,
+      expect.any(String),
+      expect.stringContaining(`/users/verify/${updated.verificationToken}`),
+    );
 
     // l'ancien lien ne fonctionne plus, le nouveau oui
     expect((await request(app).get('/users/verify/ancien-token')).statusCode).toBe(400);
@@ -189,12 +201,12 @@ describe('POST /users/resend-email', () => {
 
     expect(res.statusCode).toBe(400);
     expect(res.body.result).toBe(false);
-    expect(sendVerificationEmail).not.toHaveBeenCalled();
+    expect(sendEmail).not.toHaveBeenCalled();
   });
 
   it("renvoie 500 si l'e-mail ne part pas", async () => {
     const { auth } = await createLoggedUser();
-    sendVerificationEmail.mockResolvedValueOnce({
+    sendEmail.mockResolvedValueOnce({
       data: null,
       error: { message: 'Resend indisponible' },
     });

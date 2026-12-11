@@ -49,6 +49,15 @@ const userSchema = mongoose.Schema({
     type: Date,
     default: Date.now,
   },
+
+  // Changement d'email : la nouvelle adresse attend le clic sur le lien (24 h)
+  pendingEmail: {
+    type: String,
+    lowercase: true, // comme email
+    trim: true,
+  },
+  emailChangeToken: String,
+  emailChangeExpires: Date,
 });
 
 // Création du modèle

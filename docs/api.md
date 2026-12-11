@@ -27,13 +27,15 @@ URL de base en local : `http://localhost:3000`
 | POST | `/users/signup` | Créer un compte et envoyer l'e-mail de validation | Non | ✅ |
 | GET | `/users/verify/:token` | Valider son adresse e-mail (lien reçu par e-mail) | Non | ✅ |
 | POST | `/users/resend-email` | Renvoyer l'e-mail de validation (nouveau lien) | Oui | ✅ |
-| GET | `/users/me` | Infos du user connecté, dont `isVerified`, et compteurs de l'écran Profil (`stats`) | Oui | ✅ |
+| GET | `/users/me` | Infos du user connecté, dont `isVerified`, et compteurs de l'écran Profil (`stats`)., et `pendingEmail` si un changement d'email est en cours | Oui | ✅ |
 | POST | `/users/signin` | Se connecter | Non | ✅ |
 | GET | `/users/search` | Chercher des users par prénom ou nom (écran Inviter) | Oui | ✅ |
 | POST | `/users/signout` | Se déconnecter (remplace le token) | Oui | ✅ |
 | PUT | `/users/me` | Modifier son prénom et son nom | Oui | ✅ |
 | PUT | `/users/me/avatar` | Changer sa photo de profil (Cloudinary) | Oui | ✅ |
 | PUT | `/users/me/password` | Changer son mot de passe (vérifie l'ancien) | Oui | ✅ |
+| PUT | `/users/me/email` | Demander à changer son adresse email (lien envoyé à la nouvelle adresse) | Oui | ✅ |
+| GET | `/users/confirm-email/:token` | Valider la nouvelle adresse email (lien reçu par e-mail) | Non | ✅ |
 | POST | `/events` | Créer un event | Oui | ✅ |
 | POST | `/events/:eventId/join` | Rejoindre un event public | Oui | 🔴 à coder (test prêt) |
 | POST | `/events/:eventId/invite` | Inviter des users (lignes participants + notifications) | Oui | ✅ |
@@ -100,17 +102,12 @@ Valide l'adresse e-mail. C'est la route ouverte par le lien reçu par e-mail : e
 
 **Paramètre d'URL** : `token`, le `verificationToken` reçu par e-mail (différent du token de connexion)
 
-**Réponse 200**
+**Réponse** : une **page HTML** (et non du JSON), puisque la route est ouverte dans le navigateur depuis l'e-mail. La page est fabriquée par `modules/htmlPage.js` (`htmlPage(titre, message)`, aux couleurs de l'app, adaptée au téléphone). L'app n'appelle jamais cette route : l'écran « Validation e-mail » suit `isVerified` avec `GET /users/me`.
 
-```json
-{ "result": true, "message": "Adresse e-mail validée." }
-```
-
-**Erreurs**
-
-| Code | Body | Cas |
+| Code | Titre de la page | Cas |
 |---|---|---|
-| 400 | `{ "result": false, "error": "Lien de validation invalide ou déjà utilisé." }` | Token inconnu, ou lien déjà utilisé |
+| 200 | « Adresse validée ✅ » : le compte est activé, on peut retourner dans l'app | Bon token |
+| 400 | « Lien invalide » | Token inconnu, ou lien déjà utilisé |
 
 ### POST /users/resend-email
 
@@ -157,13 +154,16 @@ Utilisée aussi par l'écran Profil pour ses deux compteurs (`stats`), calculés
     "email": "alice@test.fr",
     "avatar": { "url": "https://res.cloudinary.com/...", "publicId": "abc123" },
     "isVerified": false,
-    "onboardingDone": false
+    "onboardingDone": false,
+    "pendingEmail": "nouvelle@test.fr"
   },
   "stats": { "created": 7, "participations": 23 }
 }
 ```
 
-Le mot de passe et le `verificationToken` ne sont jamais renvoyés.
+`pendingEmail` n'est présent que si une demande de changement d'email est en cours **et n'a pas expiré** (voir `PUT /users/me/email`). L'écran Profil s'en sert pour afficher « Un lien a été envoyé à … » dans la modale.
+
+Le mot de passe, le `verificationToken` et l'`emailChangeToken` ne sont jamais renvoyés.
 
 **Erreurs**
 
@@ -252,6 +252,46 @@ Change le mot de passe du user connecté (modale « Modifier mon mot de passe »
 | 400 | `{ "result": false, "error": "Mot de passe actuel et nouveau mot de passe obligatoires." }` | Un des deux champs absent ou vide |
 | 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
 | 403 | `{ "result": false, "error": "Mot de passe actuel incorrect." }` | Le mot de passe actuel ne correspond pas. Code 403 et non 401, pour ne pas le confondre avec un token invalide |
+
+### PUT /users/me/email
+
+Demande de changement d'adresse (modale « Modifier mon adresse email » de l'écran Profil). **L'adresse actuelle ne change pas** et le compte reste vérifié (`isVerified` intact) : la nouvelle adresse est mise en attente dans `pendingEmail`, avec un `emailChangeToken` valable 24 h (`emailChangeExpires`). Un lien `GET /users/confirm-email/:token` est envoyé **à la nouvelle adresse** (module `modules/sendEmail.js`). L'email n'est remplacé qu'au clic sur ce lien.
+
+Une nouvelle demande écrase la précédente : seul le dernier lien envoyé marche (utile après une faute de frappe).
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Body** (JSON) : `newEmail`, `password` (mot de passe actuel). `newEmail` est enregistré en minuscules, sans espaces.
+
+**Réponse 200**
+
+```json
+{ "result": true, "pendingEmail": "nouvelle@test.fr" }
+```
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 400 | `{ "result": false, "error": "Nouvelle adresse et mot de passe obligatoires." }` | Un des deux champs absent ou vide |
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+| 403 | `{ "result": false, "error": "Mot de passe incorrect." }` | Mauvais mot de passe |
+| 409 | `{ "result": false, "error": "Cet email est déjà utilisé." }` | Adresse déjà utilisée par un compte (y compris la sienne) |
+| 500 | `{ "result": false, "error": "L'e-mail n'a pas pu être envoyé." }` | Échec de l'envoi de l'e-mail |
+
+### GET /users/confirm-email/:token
+
+Lien reçu à la nouvelle adresse. Si le token existe et n'a pas expiré, et que l'adresse est toujours libre : `email` prend la valeur de `pendingEmail`, puis `pendingEmail`, `emailChangeToken` et `emailChangeExpires` sont vidés (le lien ne sert qu'une fois). Le user se connecte ensuite avec sa nouvelle adresse.
+
+**Protégée** : non (ouverte depuis l'e-mail, dans le navigateur)
+
+**Réponse** : une **page HTML** (et non du JSON), comme `GET /users/verify/:token`, fabriquée par `modules/htmlPage.js`. De retour dans l'app, l'écran Profil recharge `GET /users/me` et affiche la nouvelle adresse.
+
+| Code | Titre de la page | Cas |
+|---|---|---|
+| 200 | « Adresse modifiée ✅ » | Bon token, pas expiré, adresse toujours libre |
+| 400 | « Lien invalide ou expiré » | Token inconnu, déjà utilisé, remplacé par une demande plus récente, ou plus de 24 h |
+| 409 | « Adresse déjà utilisée » | Un autre compte a pris cette adresse depuis la demande |
 
 ### GET /users/search
 

@@ -4,10 +4,11 @@ const uid2 = require('uid2');
 const uniqid = require('uniqid');
 const fs = require('fs');
 const Participant = require('../models/participants');
+const htmlPage = require('../modules/htmlPage');
 
 const User = require('../models/users');
 const cloudinary = require('../config/cloudinary');
-const sendVerificationEmail = require('../modules/sendVerificationEmail');
+const sendEmail = require('../modules/sendEmail');
 const getUserFromHeaders = require('../modules/auth');
 
 const router = express.Router();
@@ -63,7 +64,12 @@ router.post('/signup', async (req, res) => {
   });
   await newUser.save();
   //envoie l'e-mail avec le lien de validation
-  const { error: emailError } = await sendVerificationEmail(email, verificationToken);
+  const link = `${process.env.BACKEND_URL}/users/verify/${verificationToken}`;
+  const { error: emailError } = await sendEmail(
+    email,
+    'Confirme ton adresse e-mail',
+    `<p>Clique ici pour valider ton compte : <a href="${link}">${link}</a></p>`,
+  );
   if (emailError) {
     console.error('Erreur envoi e-mail de vérification :', emailError);
   }
@@ -87,17 +93,21 @@ router.get('/verify/:token', async (req, res) => {
   const user = await User.findOne({ verificationToken: req.params.token });
   if (!user) {
     //token inconnu, ou déjà utilisé
-    return res.status(400).json({
-      result: false,
-      error: 'Lien de validation invalide ou déjà utilisé.',
-    });
+    return res
+      .status(400)
+      .send(htmlPage('Lien invalide', 'Ce lien de validation est invalide ou a déjà été utilisé.'));
   }
   //valide le compte et supprime le token pour qu'il ne serve qu'une fois
   user.isVerified = true;
   user.verificationToken = undefined;
   await user.save();
 
-  return res.json({ result: true, message: 'Adresse e-mail validée.' });
+  return res.send(
+    htmlPage(
+      'Adresse validée ✅',
+      'Ton compte est activé. Tu peux retourner dans l’application MyEvent.',
+    ),
+  );
 });
 
 /* Renvoyer l'e-mail de validation (nouveau token) */
@@ -113,7 +123,12 @@ router.post('/resend-email', async (req, res) => {
   //nouveau token : l'ancien lien ne fonctionne plus
   user.verificationToken = uid2(32);
   await user.save();
-  const { error: emailError } = await sendVerificationEmail(user.email, user.verificationToken);
+  const link = `${process.env.BACKEND_URL}/users/verify/${user.verificationToken}`;
+  const { error: emailError } = await sendEmail(
+    user.email,
+    'Confirme ton adresse e-mail',
+    `<p>Clique ici pour valider ton compte : <a href="${link}">${link}</a></p>`,
+  );
   if (emailError) {
     console.error('Erreur renvoi e-mail de vérification :', emailError);
     return res.status(500).json({ result: false, error: "L'e-mail n'a pas pu être envoyé." });
@@ -207,6 +222,10 @@ router.get('/me', async (req, res) => {
       avatar: user.avatar,
       isVerified: user.isVerified,
       onboardingDone: user.onboardingDone,
+      isVerified: user.isVerified,
+      onboardingDone: user.onboardingDone,
+      // seulement si la demande n'a pas expiré
+      pendingEmail: user.emailChangeExpires > new Date() ? user.pendingEmail : undefined,
     },
     stats: {
       created,
@@ -309,6 +328,105 @@ router.put('/me/password', async (req, res) => {
   await User.updateOne({ _id: user._id }, { password: hash });
 
   return res.json({ result: true });
+});
+
+/* Demander à changer son adresse email : l'adresse ne change qu'au clic sur le lien */
+router.put('/me/email', async (req, res) => {
+  const user = await getUserFromHeaders(req.headers);
+  if (!user) {
+    return res.status(401).json({ result: false, error: 'Non connecté.' });
+  }
+
+  // même format que le champ email du modèle : minuscules, sans espaces
+  const newEmail = req.body?.newEmail?.trim().toLowerCase();
+  const password = req.body?.password;
+  if (!newEmail || !password) {
+    return res.status(400).json({
+      result: false,
+      error: 'Nouvelle adresse et mot de passe obligatoires.',
+    });
+  }
+
+  // getUserFromHeaders ne renvoie pas le mot de passe : on relit le user avec son hash
+  const userWithPassword = await User.findById(user._id);
+  if (!bcrypt.compareSync(password, userWithPassword.password)) {
+    return res.status(403).json({ result: false, error: 'Mot de passe incorrect.' });
+  }
+
+  // adresse déjà utilisée (par un autre compte, ou par soi-même)
+  const existingEmail = await User.findOne({ email: newEmail });
+  if (existingEmail) {
+    return res.status(409).json({ result: false, error: 'Cet email est déjà utilisé.' });
+  }
+
+  // une nouvelle demande écrase la précédente : seul le dernier lien marche
+  const emailChangeToken = uid2(32);
+  await User.updateOne(
+    { _id: user._id },
+    {
+      pendingEmail: newEmail,
+      emailChangeToken,
+      emailChangeExpires: new Date(Date.now() + 24 * 60 * 60 * 1000), // dans 24 h
+    },
+  );
+
+  // le lien part à la NOUVELLE adresse
+  const link = `${process.env.BACKEND_URL}/users/confirm-email/${emailChangeToken}`;
+  const { error: emailError } = await sendEmail(
+    newEmail,
+    'Confirme ta nouvelle adresse e-mail',
+    `<p>Clique ici pour utiliser cette adresse sur MyEvent : <a href="${link}">${link}</a></p>
+<p>Ce lien est valable 24 h. Si tu n'as rien demandé, ignore cet e-mail.</p>`,
+  );
+  if (emailError) {
+    console.error('Erreur envoi e-mail de changement d’adresse :', emailError);
+    return res.status(500).json({ result: false, error: "L'e-mail n'a pas pu être envoyé." });
+  }
+
+  return res.json({ result: true, pendingEmail: newEmail });
+});
+
+/* Valider la nouvelle adresse email (lien reçu à la nouvelle adresse) */
+router.get('/confirm-email/:token', async (req, res) => {
+  const user = await User.findOne({ emailChangeToken: req.params.token });
+  // token inconnu, déjà utilisé, remplacé par une demande plus récente, ou expiré
+  if (!user || user.emailChangeExpires < new Date()) {
+    return res
+      .status(400)
+      .send(
+        htmlPage(
+          'Lien invalide ou expiré',
+          'Ce lien ne fonctionne plus. Refais une demande depuis ton profil dans MyEvent.',
+        ),
+      );
+  }
+
+  // l'adresse a pu être prise par un autre compte depuis la demande
+  const existingEmail = await User.findOne({ email: user.pendingEmail });
+  if (existingEmail) {
+    return res
+      .status(409)
+      .send(
+        htmlPage(
+          'Adresse déjà utilisée',
+          'Un autre compte utilise déjà cette adresse. Ton adresse actuelle reste active.',
+        ),
+      );
+  }
+
+  // remplace l'adresse et vide les 3 champs pour que le lien ne serve qu'une fois
+  user.email = user.pendingEmail;
+  user.pendingEmail = undefined;
+  user.emailChangeToken = undefined;
+  user.emailChangeExpires = undefined;
+  await user.save();
+
+  return res.send(
+    htmlPage(
+      'Adresse modifiée ✅',
+      'Ton adresse e-mail a été mise à jour. Tu peux retourner dans l’application MyEvent.',
+    ),
+  );
 });
 
 // Variantes de chaque lettre : « e » trouve aussi é, è, ê, ë
