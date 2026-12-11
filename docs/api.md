@@ -27,13 +27,20 @@ URL de base en local : `http://localhost:3000`
 | POST | `/users/signup` | Créer un compte et envoyer l'e-mail de validation | Non | ✅ |
 | GET | `/users/verify/:token` | Valider son adresse e-mail (lien reçu par e-mail) | Non | ✅ |
 | POST | `/users/resend-email` | Renvoyer l'e-mail de validation (nouveau lien) | Oui | ✅ |
-| GET | `/users/me` | Infos du user connecté, dont `isVerified` | Oui | ✅ |
+| GET | `/users/me` | Infos du user connecté, dont `isVerified`, et compteurs de l'écran Profil (`stats`)., et `pendingEmail` si un changement d'email est en cours | Oui | ✅ |
 | POST | `/users/signin` | Se connecter | Non | ✅ |
 | GET | `/users/search` | Chercher des users par prénom ou nom (écran Inviter) | Oui | ✅ |
+| POST | `/users/signout` | Se déconnecter (remplace le token) | Oui | ✅ |
+| PUT | `/users/me` | Modifier son prénom et son nom | Oui | ✅ |
+| PUT | `/users/me/avatar` | Changer sa photo de profil (Cloudinary) | Oui | ✅ |
+| PUT | `/users/me/password` | Changer son mot de passe (vérifie l'ancien) | Oui | ✅ |
+| PUT | `/users/me/email` | Demander à changer son adresse email (lien envoyé à la nouvelle adresse) | Oui | ✅ |
+| GET | `/users/confirm-email/:token` | Valider la nouvelle adresse email (lien reçu par e-mail) | Non | ✅ |
+| DELETE | `/users/me` | Supprimer son compte et tout son contenu (demande le mot de passe) | Oui | ✅ |
 | POST | `/events` | Créer un event | Oui | ✅ |
 | POST | `/events/:eventId/join` | Rejoindre un event public | Oui | 🔴 à coder (test prêt) |
 | POST | `/events/:eventId/invite` | Inviter des users (lignes participants + notifications) | Oui | ✅ |
-| GET | `/events/:eventId/participants` | Liste des participants d'un event (organiser, admin, editor) | Oui | ✅ |
+| GET | `/events/:eventId/participants` | Liste des participants d'un event (organiser, coorganiser) | Oui | ✅ |
 | POST | `/publications` | Publier dans un event | Oui | 🔴 à coder (test prêt) |
 | POST | `/api/upload` | Envoyer une image ou une vidéo sur Cloudinary | Non | ✅ |
 
@@ -96,17 +103,12 @@ Valide l'adresse e-mail. C'est la route ouverte par le lien reçu par e-mail : e
 
 **Paramètre d'URL** : `token`, le `verificationToken` reçu par e-mail (différent du token de connexion)
 
-**Réponse 200**
+**Réponse** : une **page HTML** (et non du JSON), puisque la route est ouverte dans le navigateur depuis l'e-mail. La page est fabriquée par `modules/htmlPage.js` (`htmlPage(titre, message)`, aux couleurs de l'app, adaptée au téléphone). L'app n'appelle jamais cette route : l'écran « Validation e-mail » suit `isVerified` avec `GET /users/me`.
 
-```json
-{ "result": true, "message": "Adresse e-mail validée." }
-```
-
-**Erreurs**
-
-| Code | Body | Cas |
+| Code | Titre de la page | Cas |
 |---|---|---|
-| 400 | `{ "result": false, "error": "Lien de validation invalide ou déjà utilisé." }` | Token inconnu, ou lien déjà utilisé |
+| 200 | « Adresse validée ✅ » : le compte est activé, on peut retourner dans l'app | Bon token |
+| 400 | « Lien invalide » | Token inconnu, ou lien déjà utilisé |
 
 ### POST /users/resend-email
 
@@ -134,6 +136,11 @@ Renvoie l'e-mail de validation (bouton « Renvoyer l'email » de l'écran 01b2).
 
 Renvoie les infos du user connecté. Utilisée par l'écran « Validation e-mail » du front, qui l'appelle toutes les 3 secondes (polling) pour savoir si `isVerified` est passé à `true` après le clic sur le lien, puis enchaîne sur l'onboarding.
 
+Utilisée aussi par l'écran Profil pour ses deux compteurs (`stats`), calculés dans la collection `participants` :
+
+- `created` : events où le user est `organiser` ;
+- `participations` : events où il a le statut `accepted`, **sans ceux qu'il a créés**. À la création d'un event, l'organisateur est enregistré en `accepted` : sans ce filtre, ses events seraient comptés deux fois. Les coorganisateurs (`coorganiser`) sont bien comptés.
+
 **Protégée** : oui (`Authorization: Bearer <token>`)
 
 **Réponse 200**
@@ -148,18 +155,177 @@ Renvoie les infos du user connecté. Utilisée par l'écran « Validation e-mail
     "email": "alice@test.fr",
     "avatar": { "url": "https://res.cloudinary.com/...", "publicId": "abc123" },
     "isVerified": false,
-    "onboardingDone": false
-  }
+    "onboardingDone": false,
+    "pendingEmail": "nouvelle@test.fr"
+  },
+  "stats": { "created": 7, "participations": 23 }
 }
 ```
 
-Le mot de passe et le `verificationToken` ne sont jamais renvoyés.
+`pendingEmail` n'est présent que si une demande de changement d'email est en cours **et n'a pas expiré** (voir `PUT /users/me/email`). L'écran Profil s'en sert pour afficher « Un lien a été envoyé à … » dans la modale.
+
+Le mot de passe, le `verificationToken` et l'`emailChangeToken` ne sont jamais renvoyés.
 
 **Erreurs**
 
 | Code | Body | Cas |
 |---|---|---|
 | 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+
+### PUT /users/me
+
+Modifie le prénom et le nom du user connecté (modale « Modifier » de l'écran Profil). Les espaces avant et après sont retirés. Les autres champs envoyés (email, mot de passe…) sont ignorés : ils ont leurs propres routes.
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Body** (JSON) : `firstname`, `lastname` (obligatoires, non vides)
+
+**Réponse 200** : le user mis à jour, même format que `signin`, pour remplacer le profil dans Redux
+
+```json
+{
+  "result": true,
+  "user": {
+    "id": "665f...",
+    "firstname": "Alicia",
+    "lastname": "Dupont",
+    "email": "alice@test.fr",
+    "avatar": { "url": "https://res.cloudinary.com/...", "publicId": "abc123" }
+  }
+}
+```
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 400 | `{ "result": false, "error": "Prénom et nom obligatoires." }` | Prénom ou nom absent ou vide |
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+
+### PUT /users/me/avatar
+
+Change la photo de profil du user connecté (modale « Modifier » de l'écran Profil). La nouvelle photo est envoyée sur Cloudinary et enregistrée dans `avatar`. **Ensuite seulement**, l'ancienne photo est supprimée de Cloudinary : si l'envoi échoue, le user garde son ancienne photo.
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Body** (multipart/form-data) : `photo` (fichier image, obligatoire), même nom de champ qu'à l'inscription
+
+**Réponse 200** : le user mis à jour, même format que `PUT /users/me`
+
+```json
+{
+  "result": true,
+  "user": {
+    "id": "665f...",
+    "firstname": "Alice",
+    "lastname": "Martin",
+    "email": "alice@test.fr",
+    "avatar": { "url": "https://res.cloudinary.com/...", "publicId": "abc123" }
+  }
+}
+```
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 400 | `{ "result": false, "error": "Une image est obligatoire." }` | Pas de fichier `photo`, ou fichier qui n'est pas une image |
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+
+### PUT /users/me/password
+
+Change le mot de passe du user connecté (modale « Modifier mon mot de passe » de l'écran Profil). Le mot de passe actuel est vérifié avec bcrypt, puis le nouveau est hashé (bcrypt, 10 tours, comme à l'inscription). Le token ne change pas : le user reste connecté.
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Body** (JSON) : `currentPassword`, `newPassword` (obligatoires, non vides)
+
+**Réponse 200**
+
+```json
+{ "result": true }
+```
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 400 | `{ "result": false, "error": "Mot de passe actuel et nouveau mot de passe obligatoires." }` | Un des deux champs absent ou vide |
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+| 403 | `{ "result": false, "error": "Mot de passe actuel incorrect." }` | Le mot de passe actuel ne correspond pas. Code 403 et non 401, pour ne pas le confondre avec un token invalide |
+
+### PUT /users/me/email
+
+Demande de changement d'adresse (modale « Modifier mon adresse email » de l'écran Profil). **L'adresse actuelle ne change pas** et le compte reste vérifié (`isVerified` intact) : la nouvelle adresse est mise en attente dans `pendingEmail`, avec un `emailChangeToken` valable 24 h (`emailChangeExpires`). Un lien `GET /users/confirm-email/:token` est envoyé **à la nouvelle adresse** (module `modules/sendEmail.js`). L'email n'est remplacé qu'au clic sur ce lien.
+
+Une nouvelle demande écrase la précédente : seul le dernier lien envoyé marche (utile après une faute de frappe).
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Body** (JSON) : `newEmail`, `password` (mot de passe actuel). `newEmail` est enregistré en minuscules, sans espaces.
+
+**Réponse 200**
+
+```json
+{ "result": true, "pendingEmail": "nouvelle@test.fr" }
+```
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 400 | `{ "result": false, "error": "Nouvelle adresse et mot de passe obligatoires." }` | Un des deux champs absent ou vide |
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+| 403 | `{ "result": false, "error": "Mot de passe incorrect." }` | Mauvais mot de passe |
+| 409 | `{ "result": false, "error": "Cet email est déjà utilisé." }` | Adresse déjà utilisée par un compte (y compris la sienne) |
+| 500 | `{ "result": false, "error": "L'e-mail n'a pas pu être envoyé." }` | Échec de l'envoi de l'e-mail |
+
+### GET /users/confirm-email/:token
+
+Lien reçu à la nouvelle adresse. Si le token existe et n'a pas expiré, et que l'adresse est toujours libre : `email` prend la valeur de `pendingEmail`, puis `pendingEmail`, `emailChangeToken` et `emailChangeExpires` sont vidés (le lien ne sert qu'une fois). Le user se connecte ensuite avec sa nouvelle adresse.
+
+**Protégée** : non (ouverte depuis l'e-mail, dans le navigateur)
+
+**Réponse** : une **page HTML** (et non du JSON), comme `GET /users/verify/:token`, fabriquée par `modules/htmlPage.js`. De retour dans l'app, l'écran Profil recharge `GET /users/me` et affiche la nouvelle adresse.
+
+| Code | Titre de la page | Cas |
+|---|---|---|
+| 200 | « Adresse modifiée ✅ » | Bon token, pas expiré, adresse toujours libre |
+| 400 | « Lien invalide ou expiré » | Token inconnu, déjà utilisé, remplacé par une demande plus récente, ou plus de 24 h |
+| 409 | « Adresse déjà utilisée » | Un autre compte a pris cette adresse depuis la demande |
+
+### DELETE /users/me
+
+Supprime le compte du user connecté (modale « Supprimer mon compte » de l'écran Profil). **Action irréversible**, protégée par le mot de passe actuel. Sont supprimés :
+
+| Quoi | Détail |
+|---|---|
+| Le compte | Le document `users`. Son token ne marche plus, et on ne peut plus se connecter avec cette adresse |
+| Sa photo | Son avatar sur Cloudinary |
+| Les events qu'il organise | Avec tout leur contenu, comme `DELETE /events/:id` : participants, publications, messages, notifications, couverture et photos des posts sur Cloudinary. Les invités perdent donc l'event |
+| Ses traces dans les events des autres | Ses participations, ses publications (et leurs photos Cloudinary), ses messages, ses notifications reçues et envoyées, ses likes, ses commentaires et ses votes aux sondages |
+
+Les images Cloudinary sont supprimées en dernier, avec `Promise.allSettled` : si Cloudinary ne répond pas, le compte est quand même supprimé (l'erreur est seulement affichée dans la console du serveur).
+
+Pas encore géré : les likes de commentaires, `readBy` des messages et `invitedBy` des participants peuvent garder l'id du compte supprimé. Ces champs ne sont pas affichés avec le nom du user.
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Body** (JSON) : `password` (mot de passe actuel, obligatoire)
+
+**Réponse 200**
+
+```json
+{ "result": true }
+```
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 400 | `{ "result": false, "error": "Mot de passe obligatoire." }` | Pas de mot de passe |
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+| 403 | `{ "result": false, "error": "Mot de passe incorrect." }` | Mauvais mot de passe : rien n'est supprimé |
 
 ### GET /users/search
 
@@ -207,6 +373,26 @@ L'e-mail, le mot de passe et le token ne sont jamais renvoyés.
 | Code | Cas |
 |---|---|
 | 401 | Email inconnu ou mauvais mot de passe |
+
+### POST /users/signout
+
+Déconnexion : remplace le token du user par un nouveau. L'ancien token ne marche plus (toutes les routes protégées répondent 401 avec lui), même s'il a été copié ailleurs. Le nouveau token n'est pas renvoyé : le user le récupère à sa prochaine connexion (`POST /users/signin` renvoie toujours le token en base).
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Body** : aucun
+
+**Réponse 200**
+
+```json
+{ "result": true }
+```
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
 
 ---
 
@@ -270,7 +456,7 @@ L'utilisateur connecté rejoint un event public : une entrée `participants` est
 
 ### POST /events/:eventId/invite
 
-Invite des users à un event (écran 04c). Pour chaque nouvel invité, une ligne `participants` est créée avec `role: "guest"`, `status: "invited"` et `invitedBy` (l'utilisateur connecté), ainsi qu'une notification `invitation`. Seuls l'`organiser`, les `admin` et les `editor` de l'event peuvent inviter, et seulement si leur ligne `participants` est en `status: "accepted"` (un éditeur qui n'a pas encore accepté son rôle ne peut rien faire).
+Invite des users à un event (écran 04c). Pour chaque nouvel invité, une ligne `participants` est créée avec `role: "guest"`, `status: "invited"` et `invitedBy` (l'utilisateur connecté), ainsi qu'une notification `invitation`. Seuls l'`organiser` et les `coorganiser` de l'event peuvent inviter, et seulement si leur ligne `participants` est en `status: "accepted"` (un coorganisateur qui n'a pas encore accepté son invitation ne peut rien faire).
 
 Les ids en double, l'inviteur lui-même et les users introuvables sont ignorés. Les users qui ont déjà une ligne `participants` pour cet event (quel que soit leur `status`) ne sont pas réinvités : ils sont renvoyés dans `alreadyParticipants`.
 
@@ -294,12 +480,12 @@ Les ids en double, l'inviteur lui-même et les users introuvables sont ignorés.
 |---|---|---|
 | 400 | `{ "result": false, "error": "userIds doit être un tableau d'ids non vide." }` | `userIds` absent, vide ou pas un tableau |
 | 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
-| 403 | `{ "result": false, "error": "Seuls l'organisateur, les admins et les éditeurs peuvent inviter." }` | Connecté, mais `guest`, pas participant de l'event, ou rôle pas encore accepté |
+| 403 | `{ "result": false, "error": "Seuls l'organisateur et les coorganisateurs peuvent inviter." }` | Connecté, mais `guest`, pas participant de l'event, ou rôle pas encore accepté |
 | 404 | `{ "result": false, "error": "Event introuvable." }` | Id d'event inconnu ou mal formé |
 
 ### GET /events/:eventId/participants
 
-Liste les participants d'un event, avec leur rôle et leur statut (écran 04c : afficher « Invité » pour les personnes déjà invitées). Réservée à l'`organiser`, aux `admin` et aux `editor` de l'event, dont la ligne `participants` est en `status: "accepted"`.
+Liste les participants d'un event, avec leur rôle et leur statut (écran 04c : afficher « Invité » pour les personnes déjà invitées). Réservée à l'`organiser` et aux `coorganiser` de l'event, dont la ligne `participants` est en `status: "accepted"`.
 
 **Protégée** : oui (`Authorization: Bearer <token>`)
 
@@ -326,7 +512,7 @@ L'e-mail, le mot de passe et le token ne sont jamais renvoyés.
 | Code | Body | Cas |
 |---|---|---|
 | 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
-| 403 | `{ "result": false, "error": "Seuls l'organisateur, les admins et les éditeurs peuvent voir la liste." }` | `guest`, pas participant, ou rôle pas encore accepté |
+| 403 | `{ "result": false, "error": "Seuls l'organisateur et les coorganisateurs peuvent voir la liste." }` | `guest`, pas participant, ou rôle pas encore accepté |
 | 404 | `{ "result": false, "error": "Event introuvable." }` | Id d'event inconnu ou mal formé |
 
 ---

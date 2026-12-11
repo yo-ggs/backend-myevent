@@ -1,9 +1,9 @@
 // Changer le rôle d'un participant : PUT /events/:id/participants/:userId/role (écran 04a « Ajout de coorganisateur »)
+// Rôles : organiser (un seul par event), coorganiser, guest.
 // Règles :
-// - l'organisateur change tous les rôles, et peut transmettre son rôle à un coorganisateur (admin)
-// - un coorganisateur (admin) change les rôles des éditeurs et des invités, jamais celui de l'organisateur
-//   ni celui d'un autre coorganisateur
-// - un éditeur ou un invité ne peut rien changer
+// - l'organisateur change tous les rôles, et peut transmettre son rôle à un coorganisateur
+// - un coorganisateur change le rôle des invités, jamais celui de l'organisateur ni celui d'un autre coorganisateur
+// - un invité ne peut rien changer
 const request = require('supertest');
 const {
   assertTestDatabase,
@@ -63,62 +63,62 @@ describe('PUT /events/:id/participants/:userId/role', () => {
     const { event } = await createEvent();
     const { user: guest } = await addParticipant(event, 'token-guest');
 
-    const res = await changeRole(event, guest._id, null, 'admin');
+    const res = await changeRole(event, guest._id, null, 'coorganiser');
 
     expect(res.statusCode).toBe(401);
     expect(await roleInDb(event, guest)).toBe('guest');
   });
 
-  it("l'organisateur passe un invité en coorganisateur (admin) → 200", async () => {
+  it("l'organisateur passe un invité en coorganisateur → 200", async () => {
     const { event, organiserAuth } = await createEvent();
     const { user: guest } = await addParticipant(event, 'token-guest');
 
-    const res = await changeRole(event, guest._id, organiserAuth, 'admin');
+    const res = await changeRole(event, guest._id, organiserAuth, 'coorganiser');
 
     expect(res.statusCode).toBe(200);
     expect(res.body.result).toBe(true);
-    expect(res.body.participant.role).toBe('admin');
-    expect(await roleInDb(event, guest)).toBe('admin');
+    expect(res.body.participant.role).toBe('coorganiser');
+    expect(await roleInDb(event, guest)).toBe('coorganiser');
   });
 
-  it("l'organisateur repasse un coorganisateur en éditeur → 200", async () => {
+  it("l'organisateur repasse un coorganisateur en invité → 200", async () => {
     const { event, organiserAuth } = await createEvent();
-    const { user: admin } = await addParticipant(event, 'token-admin', 'admin');
+    const { user: coorganiser } = await addParticipant(event, 'token-coorga', 'coorganiser');
 
-    const res = await changeRole(event, admin._id, organiserAuth, 'editor');
+    const res = await changeRole(event, coorganiser._id, organiserAuth, 'guest');
 
     expect(res.statusCode).toBe(200);
-    expect(await roleInDb(event, admin)).toBe('editor');
+    expect(await roleInDb(event, coorganiser)).toBe('guest');
   });
 
-  it('un coorganisateur passe un invité en éditeur → 200', async () => {
+  it('un coorganisateur passe un invité en coorganisateur → 200', async () => {
     const { event } = await createEvent();
-    const { auth: adminAuth } = await addParticipant(event, 'token-admin', 'admin');
+    const { auth: coorganiserAuth } = await addParticipant(event, 'token-coorga', 'coorganiser');
     const { user: guest } = await addParticipant(event, 'token-guest');
 
-    const res = await changeRole(event, guest._id, adminAuth, 'editor');
+    const res = await changeRole(event, guest._id, coorganiserAuth, 'coorganiser');
 
     expect(res.statusCode).toBe(200);
-    expect(await roleInDb(event, guest)).toBe('editor');
+    expect(await roleInDb(event, guest)).toBe('coorganiser');
   });
 
   it('un coorganisateur ne peut pas modifier un autre coorganisateur → 403', async () => {
     const { event } = await createEvent();
-    const { auth: adminAuth } = await addParticipant(event, 'token-admin', 'admin');
-    const { user: otherAdmin } = await addParticipant(event, 'token-admin2', 'admin');
+    const { auth: coorganiserAuth } = await addParticipant(event, 'token-coorga', 'coorganiser');
+    const { user: other } = await addParticipant(event, 'token-coorga2', 'coorganiser');
 
-    const res = await changeRole(event, otherAdmin._id, adminAuth, 'guest');
+    const res = await changeRole(event, other._id, coorganiserAuth, 'guest');
 
     expect(res.statusCode).toBe(403);
-    expect(await roleInDb(event, otherAdmin)).toBe('admin');
+    expect(await roleInDb(event, other)).toBe('coorganiser');
   });
 
-  it.each(['editor', 'guest'])('un %s ne peut pas changer les rôles → 403', async (role) => {
+  it('un invité ne peut pas changer les rôles → 403', async () => {
     const { event } = await createEvent();
-    const { auth } = await addParticipant(event, 'token-moi', role);
+    const { auth } = await addParticipant(event, 'token-moi', 'guest');
     const { user: guest } = await addParticipant(event, 'token-guest');
 
-    const res = await changeRole(event, guest._id, auth, 'admin');
+    const res = await changeRole(event, guest._id, auth, 'coorganiser');
 
     expect(res.statusCode).toBe(403);
     expect(await roleInDb(event, guest)).toBe('guest');
@@ -126,9 +126,9 @@ describe('PUT /events/:id/participants/:userId/role', () => {
 
   it("un coorganisateur ne peut pas retirer son rôle à l'organisateur (créateur) → 403", async () => {
     const { event, organiser } = await createEvent();
-    const { auth: adminAuth } = await addParticipant(event, 'token-admin', 'admin');
+    const { auth: coorganiserAuth } = await addParticipant(event, 'token-coorga', 'coorganiser');
 
-    const res = await changeRole(event, organiser._id, adminAuth, 'guest');
+    const res = await changeRole(event, organiser._id, coorganiserAuth, 'guest');
 
     expect(res.statusCode).toBe(403);
     expect(await roleInDb(event, organiser)).toBe('organiser');
@@ -145,17 +145,19 @@ describe('PUT /events/:id/participants/:userId/role', () => {
 
   it("l'organisateur transmet son rôle à un coorganisateur : il devient coorganisateur → 200", async () => {
     const { event, organiser, organiserAuth } = await createEvent();
-    const { user: admin } = await addParticipant(event, 'token-admin', 'admin');
+    const { user: coorganiser } = await addParticipant(event, 'token-coorga', 'coorganiser');
 
-    const res = await changeRole(event, admin._id, organiserAuth, 'organiser');
+    const res = await changeRole(event, coorganiser._id, organiserAuth, 'organiser');
 
     expect(res.statusCode).toBe(200);
     expect(res.body.participant.role).toBe('organiser');
-    expect(res.body.myRole).toBe('admin');
-    expect(await roleInDb(event, admin)).toBe('organiser');
-    expect(await roleInDb(event, organiser)).toBe('admin');
+    expect(res.body.myRole).toBe('coorganiser');
+    expect(await roleInDb(event, coorganiser)).toBe('organiser');
+    expect(await roleInDb(event, organiser)).toBe('coorganiser');
     // le nouvel organisateur devient aussi l'organisateur de l'event (il peut le supprimer)
-    expect(String((await Event.findById(event._id)).organiser)).toBe(String(admin._id));
+    expect(String((await Event.findById(event._id)).organiser)).toBe(String(coorganiser._id));
+    // il n'y a toujours qu'un seul organisateur
+    expect(await Participant.countDocuments({ event: event._id, role: 'organiser' })).toBe(1);
   });
 
   it("le rôle d'organisateur ne se transmet qu'à un coorganisateur → 400", async () => {
@@ -170,29 +172,31 @@ describe('PUT /events/:id/participants/:userId/role', () => {
 
   it("un coorganisateur ne peut pas donner le rôle d'organisateur → 403", async () => {
     const { event } = await createEvent();
-    const { auth: adminAuth } = await addParticipant(event, 'token-admin', 'admin');
-    const { user: editor } = await addParticipant(event, 'token-editor', 'editor');
+    const { auth: coorganiserAuth } = await addParticipant(event, 'token-coorga', 'coorganiser');
+    const { user: guest } = await addParticipant(event, 'token-guest');
 
-    const res = await changeRole(event, editor._id, adminAuth, 'organiser');
+    const res = await changeRole(event, guest._id, coorganiserAuth, 'organiser');
 
     expect(res.statusCode).toBe(403);
-    expect(await roleInDb(event, editor)).toBe('editor');
+    expect(await roleInDb(event, guest)).toBe('guest');
   });
 
-  it('rôle inconnu → 400', async () => {
+  it.each(['boss', 'admin', 'editor'])('rôle inconnu (%s) → 400', async (role) => {
+    // admin et editor ont été remplacés par coorganiser
     const { event, organiserAuth } = await createEvent();
     const { user: guest } = await addParticipant(event, 'token-guest');
 
-    const res = await changeRole(event, guest._id, organiserAuth, 'boss');
+    const res = await changeRole(event, guest._id, organiserAuth, role);
 
     expect(res.statusCode).toBe(400);
+    expect(await roleInDb(event, guest)).toBe('guest');
   });
 
   it("participant qui n'a pas encore accepté l'invitation → 400", async () => {
     const { event, organiserAuth } = await createEvent();
     const { user: pending } = await addParticipant(event, 'token-pending', 'guest', 'invited');
 
-    const res = await changeRole(event, pending._id, organiserAuth, 'admin');
+    const res = await changeRole(event, pending._id, organiserAuth, 'coorganiser');
 
     expect(res.statusCode).toBe(400);
     expect(await roleInDb(event, pending)).toBe('guest');
@@ -202,7 +206,7 @@ describe('PUT /events/:id/participants/:userId/role', () => {
     const { event, organiserAuth } = await createEvent();
     const { user: stranger } = await createLoggedUser('token-stranger');
 
-    const res = await changeRole(event, stranger._id, organiserAuth, 'admin');
+    const res = await changeRole(event, stranger._id, organiserAuth, 'coorganiser');
 
     expect(res.statusCode).toBe(404);
   });
@@ -213,7 +217,7 @@ describe('PUT /events/:id/participants/:userId/role', () => {
     const res = await request(app)
       .put(`/events/000000000000000000000000/participants/${organiser._id}/role`)
       .set(organiserAuth)
-      .send({ role: 'admin' });
+      .send({ role: 'coorganiser' });
 
     expect(res.statusCode).toBe(404);
   });

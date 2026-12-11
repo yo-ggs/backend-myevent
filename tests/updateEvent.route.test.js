@@ -1,6 +1,6 @@
 // Modifier un event : PUT /events/:id (écran 04b « Personnaliser mon event »)
 // Champs modifiables : title, date, type, description, visibility, lieu (address / onlineUrl), couverture (coverImage).
-// Seuls les champs envoyés sont modifiés. Réservé à organiser, admin et editor (invitation acceptée).
+// Seuls les champs envoyés sont modifiés. Réservé à organiser et coorganiser (invitation acceptée).
 const request = require('supertest');
 const {
   assertTestDatabase,
@@ -85,7 +85,7 @@ async function addParticipant(event, token, role, status = 'accepted') {
 const update = (event, auth, body) => request(app).put(`/events/${event._id}`).set(auth).send(body);
 
 describe('PUT /events/:id', () => {
-  it.each(['organiser', 'admin', 'editor'])(
+  it.each(['organiser', 'coorganiser'])(
     '%s peut modifier le nom, la date, le type, la description et la visibilité',
     async (role) => {
       const { event, organiserAuth } = await setup();
@@ -202,13 +202,13 @@ describe('PUT /events/:id', () => {
     expect((await Event.findById(event._id)).title).toBe('Rooftop');
   });
 
-  it('guest, non-participant ou editor pas encore accepté → refusé (403)', async () => {
+  it('guest, non-participant ou coorganiser pas encore accepté → refusé (403)', async () => {
     const { event } = await setup();
     const guest = await addParticipant(event, 'token-guest', 'guest');
     const inconnu = await createLoggedUser('token-inconnu');
-    const editorInvite = await addParticipant(event, 'token-editor', 'editor', 'invited');
+    const coorganiserInvite = await addParticipant(event, 'token-coorga', 'coorganiser', 'invited');
 
-    for (const { auth } of [guest, inconnu, editorInvite]) {
+    for (const { auth } of [guest, inconnu, coorganiserInvite]) {
       const res = await update(event, auth, { title: 'Piraté' });
       expect(res.statusCode).toBe(403);
     }

@@ -1,6 +1,7 @@
 const nodemailer = require('nodemailer');
 
-async function sendVerificationEmail(email, token) {
+// Envoie un e-mail depuis l'adresse Gmail de MyEvent (validation du compte, changement d'adresse…)
+async function sendEmail(to, subject, html) {
   // « transporteur » : la connexion au serveur SMTP de Gmail
   const transporter = nodemailer.createTransport({
     service: 'gmail',
@@ -10,17 +11,17 @@ async function sendVerificationEmail(email, token) {
     },
   });
 
-  const link = `${process.env.BACKEND_URL}/users/verify/${token}`;
   try {
     const info = await transporter.sendMail({
       from: `MyEvent <${process.env.GMAIL_USER}>`,
-      to: email,
-      subject: 'Confirme ton adresse e-mail',
-      html: `<p>Clique ici pour valider ton compte : <a href="${link}">${link}</a></p>`,
+      to,
+      subject,
+      html,
     });
     return { data: info, error: null };
   } catch (error) {
     return { data: null, error };
   }
 }
-module.exports = sendVerificationEmail;
+
+module.exports = sendEmail;

@@ -118,19 +118,16 @@ describe('DELETE /events/:id', () => {
     expect(cloudinary.uploader.destroy).toHaveBeenCalledWith('myevent/photo1');
   });
 
-  it.each(['admin', 'editor', 'guest'])(
-    "un %s ne peut pas supprimer l'event (403)",
-    async (role) => {
-      const { event } = await setup();
-      const { auth } = await addParticipant(event, `token-${role}`, role);
+  it.each(['coorganiser', 'guest'])("un %s ne peut pas supprimer l'event (403)", async (role) => {
+    const { event } = await setup();
+    const { auth } = await addParticipant(event, `token-${role}`, role);
 
-      const res = await request(app).delete(`/events/${event._id}`).set(auth);
+    const res = await request(app).delete(`/events/${event._id}`).set(auth);
 
-      expect(res.statusCode).toBe(403);
-      expect(await Event.findById(event._id)).not.toBeNull();
-      expect(cloudinary.uploader.destroy).not.toHaveBeenCalled();
-    },
-  );
+    expect(res.statusCode).toBe(403);
+    expect(await Event.findById(event._id)).not.toBeNull();
+    expect(cloudinary.uploader.destroy).not.toHaveBeenCalled();
+  });
 
   it("un utilisateur qui n'a rien à voir avec l'event → 403", async () => {
     const { event } = await setup();

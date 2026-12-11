@@ -65,7 +65,7 @@ describe('PUT /publications/:id/pin', () => {
     expect(post1.pinned).toBe(false);
   });
 
-  it.each(['organiser', 'admin', 'editor'])('%s peut épingler un post', async (role) => {
+  it.each(['organiser', 'coorganiser'])('%s peut épingler un post', async (role) => {
     const { event, organiserAuth, post1 } = await setup();
     const auth =
       role === 'organiser'
@@ -122,13 +122,13 @@ describe('PUT /publications/:id/pin', () => {
     expect((await Publication.findById(post1._id)).pinned).toBe(false);
   });
 
-  it('guest, non-participant ou editor pas encore accepté → refusé (403)', async () => {
+  it('guest, non-participant ou coorganiser pas encore accepté → refusé (403)', async () => {
     const { event, post1 } = await setup();
     const guest = await addParticipant(event, 'token-guest', 'guest');
     const inconnu = await createLoggedUser('token-inconnu');
-    const editorInvite = await addParticipant(event, 'token-editor', 'editor', 'invited');
+    const coorganiserInvite = await addParticipant(event, 'token-coorga', 'coorganiser', 'invited');
 
-    for (const { auth } of [guest, inconnu, editorInvite]) {
+    for (const { auth } of [guest, inconnu, coorganiserInvite]) {
       const res = await pin(post1, auth);
       expect(res.statusCode).toBe(403);
     }
