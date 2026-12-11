@@ -564,16 +564,43 @@ router.get('/me', async (req, res) => {
   return res.json({ result: true, events });
 });
 
+function escapeExploreSearch(value) {
+  return value.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&');
+}
+
+function exploreDistanceMeters(origin, [longitude, latitude]) {
+  const radians = (degrees) => (degrees * Math.PI) / 180;
+  const latitudeDelta = radians(latitude - origin.latitude);
+  const longitudeDelta = radians(longitude - origin.longitude);
+  const a = Math.sin(latitudeDelta / 2) ** 2 +
+    Math.cos(radians(origin.latitude)) * Math.cos(radians(latitude)) *
+    Math.sin(longitudeDelta / 2) ** 2;
+  return Math.round(12_742_000 * Math.asin(Math.sqrt(Math.min(1, a))));
+}
+
 // Lister les événements visibles dans Explorer, avec un filtre facultatif par titre.
 router.get('/explore', async (req, res) => {
   try {
-    const { q } = req.query;
-    if (q !== undefined && (typeof q !== 'string' || q.length > 100)) {
-      return res.status(400).json({
-        result: false,
-        error: 'La recherche doit être un texte de 100 caractères maximum.',
-      });
+    const { q, type, city, dateFrom, dateTo, lat, lng } = req.query;
+    const values = [q, type, city, dateFrom, dateTo, lat, lng];
+    if (values.some((value) => value !== undefined && (typeof value !== 'string' || value.length > 100))) {
+      return res.status(400).json({ result: false, error: 'Filtres Explorer invalides.' });
     }
+
+    const start = new Date(dateFrom);
+    const end = new Date(dateTo);
+    const hasDate = dateFrom !== undefined || dateTo !== undefined;
+    if (hasDate && !(start < end)) {
+      return res.status(400).json({ result: false, error: 'Dates de recherche invalides.' });
+    }
+
+    const hasOrigin = lat !== undefined || lng !== undefined;
+    const latitude = lat?.trim() ? Number(lat) : NaN;
+    const longitude = lng?.trim() ? Number(lng) : NaN;
+    if (hasOrigin && (!(Math.abs(latitude) <= 90) || !(Math.abs(longitude) <= 180))) {
+      return res.status(400).json({ result: false, error: 'Coordonnées invalides.' });
+    }
+    const origin = hasOrigin ? { latitude, longitude } : null;
 
     const user = await getUserFromHeaders(req.headers);
     const visibleEvents = [{ visibility: 'public' }];
@@ -587,18 +614,48 @@ router.get('/explore', async (req, res) => {
     }
 
     const filters = { $or: visibleEvents };
-    const search = q?.trim();
-    if (search) {
-      const escapedSearch = search.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&');
-      filters.title = { $regex: escapedSearch, $options: 'i' };
+    if (q?.trim()) {
+      const match = { $regex: escapeExploreSearch(q.trim()), $options: 'i' };
+      filters.$and = [{ $or: [{ title: match }, { type: { ...match, $nin: TYPES } }] }];
+    }
+    const selectedType = type?.trim();
+    if (selectedType) {
+      filters.type = selectedType === 'autre'
+        ? { $nin: TYPES.filter((value) => value !== 'autre') }
+        : selectedType;
+    }
+    if (city?.trim()) {
+      filters['location.city'] = { $regex: '^' + escapeExploreSearch(city.trim()) + '$', $options: 'i' };
+    }
+    if (hasDate) filters.date = { $gte: start, $lt: end };
+    if (origin) {
+      filters.location = {
+        $near: {
+          $geometry: { type: 'Point', coordinates: [origin.longitude, origin.latitude] },
+        },
+      };
     }
 
-    const events = await Event.find(filters)
-      .select('title type date format location visibility coverImage.url')
-      .sort({ date: 1 })
-      .lean();
+    const query = Event.find(filters)
+      .select('title type date format location visibility coverImage.url');
+    if (!origin) query.sort({ date: 1 });
+    const events = await query.lean();
+    const counts = await Participant.aggregate([
+      { $match: { event: { $in: events.map(({ _id }) => _id) }, status: 'accepted' } },
+      { $group: { _id: '$event', count: { $sum: 1 } } },
+    ]);
+    const countByEvent = new Map(counts.map(({ _id, count }) => [String(_id), count]));
 
-    return res.json({ result: true, events });
+    return res.json({
+      result: true,
+      events: events.map((event) => ({
+        ...event,
+        participantsCount: countByEvent.get(String(event._id)) ?? 0,
+        distanceMeters: origin && event.location?.coordinates?.length === 2
+          ? exploreDistanceMeters(origin, event.location.coordinates)
+          : null,
+      })),
+    });
   } catch (error) {
     console.error('Erreur Explorer :', error.message);
     return res.status(500).json({ result: false, error: 'Impossible de charger les événements.' });
