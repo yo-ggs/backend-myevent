@@ -6,7 +6,7 @@ const participantSchema = mongoose.Schema(
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'users', required: true },
     role: {
       type: String,
-      enum: ['organiser', 'admin', 'editor', 'guest'],
+      enum: ['organiser', 'coorganiser', 'guest'], // éditeur supprimé : éditeur = invité
       default: 'guest',
     },
     invitedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'users' },
@@ -15,6 +15,8 @@ const participantSchema = mongoose.Schema(
       enum: ['invited', 'accepted', 'declined'],
       default: 'invited',
     },
+    // Demande de coorganisation en attente de réponse (écran « Coorganisateur » → notif)
+    coorganiserRequest: { type: Boolean, default: false },
   },
   { timestamps: { createdAt: true, updatedAt: false } },
 );

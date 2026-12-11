@@ -65,7 +65,7 @@ describe('PUT /publications/:id/pin', () => {
     expect(post1.pinned).toBe(false);
   });
 
-  it.each(['organiser', 'admin', 'editor'])('%s peut épingler un post', async (role) => {
+  it.each(['organiser', 'coorganiser'])('%s peut épingler un post', async (role) => {
     const { event, organiserAuth, post1 } = await setup();
     const auth =
       role === 'organiser'
@@ -126,7 +126,7 @@ describe('PUT /publications/:id/pin', () => {
     const { event, post1 } = await setup();
     const guest = await addParticipant(event, 'token-guest', 'guest');
     const inconnu = await createLoggedUser('token-inconnu');
-    const editorInvite = await addParticipant(event, 'token-editor', 'editor', 'invited');
+    const editorInvite = await addParticipant(event, 'token-editor', 'coorganiser', 'invited');
 
     for (const { auth } of [guest, inconnu, editorInvite]) {
       const res = await pin(post1, auth);

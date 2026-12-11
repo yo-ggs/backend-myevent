@@ -209,7 +209,7 @@ router.post('/', async (req, res) => {
 });
 
 // Rôles qui ont le droit d'inviter (et de modifier l'event)
-const ROLES_QUI_GERENT = ['organiser', 'admin', 'editor'];
+const ROLES_QUI_GERENT = ['organiser', 'coorganiser'];
 
 /* Inviter des users : crée leurs lignes participants (status = invited) et leur envoie une notification.
    Le routeur est monté sur /events dans app.js : ce chemin donne donc POST /events/:id/invite */
@@ -324,7 +324,7 @@ router.get('/:id/participants', async (req, res) => {
 
     const participants = await Participant.find({ event: event._id })
       .populate('user', 'firstname lastname avatar') // jamais email, token, password
-      .select('user role status');
+      .select('user role status coorganiserRequest');
 
     return res.json({ result: true, participants });
   } catch (error) {
@@ -332,107 +332,293 @@ router.get('/:id/participants', async (req, res) => {
   }
 });
 
-/* Changer le rôle d'un participant (écran 04a « Ajout de coorganisateur »).
-   - l'organisateur change tous les rôles, et peut transmettre son rôle à un coorganisateur (admin) :
-     ce coorganisateur devient organisateur, et l'ancien organisateur devient coorganisateur
-   - un coorganisateur (admin) change les rôles des éditeurs et des invités,
-     jamais celui de l'organisateur ni celui d'un autre coorganisateur
-   - un éditeur ou un invité ne peut rien changer
-   - personne ne change son propre rôle (l'organisateur transmet le sien) */
-const ROLES_ATTRIBUABLES = ['admin', 'editor', 'guest'];
+/* ---------- Coorganisateurs (écran « Coorganisateur ») ----------
+   - l'organisateur envoie des demandes de coorganisation, retire un coorganisateur,
+     annule une demande, et peut transmettre son rôle à un coorganisateur
+   - un coorganisateur (admin) ne peut ni ajouter ni retirer un autre coorganisateur :
+     il peut seulement se retirer lui-même (il redevient invité)
+   - la personne qui reçoit une demande choisit dans ses notifs :
+     invité + coorganisateur, invité seulement, ou refuser les deux */
 
+// La ligne participants du user connecté pour cet event, si son invitation est acceptée
+const findMyParticipation = (event, user) =>
+  Participant.findOne({ event: event._id, user: user._id, status: 'accepted' });
+
+// Vérifie le user connecté et l'event. Renvoie { user, event } ou envoie l'erreur (et renvoie null).
+async function loadUserAndEvent(req, res) {
+  const user = await getUserFromHeaders(req.headers);
+  if (!user) {
+    res.status(401).json({ result: false, error: 'Non connecté.' });
+    return null;
+  }
+  const event = mongoose.isValidObjectId(req.params.id)
+    ? await Event.findById(req.params.id)
+    : null;
+  if (!event) {
+    res.status(404).json({ result: false, error: 'Event introuvable.' });
+    return null;
+  }
+  return { user, event };
+}
+
+/* Transmettre le rôle d'organisateur à un coorganisateur.
+   Seul l'organisateur le peut ; il devient coorganisateur. Seul rôle accepté : « organiser ». */
 router.put('/:id/participants/:userId/role', async (req, res) => {
   try {
-    // 1. Qui fait la demande ?
-    const user = await getUserFromHeaders(req.headers);
-    if (!user) {
-      return res.status(401).json({ result: false, error: 'Non connecté.' });
-    }
+    const loaded = await loadUserAndEvent(req, res);
+    if (!loaded) return;
+    const { user, event } = loaded;
+    const { userId } = req.params;
 
-    // 2. L'event existe-t-il ?
-    const { id: eventId, userId } = req.params;
-    const event = mongoose.isValidObjectId(eventId) ? await Event.findById(eventId) : null;
-    if (!event) {
-      return res.status(404).json({ result: false, error: 'Event introuvable.' });
-    }
-
-    // 3. Le rôle demandé est-il valide ? (« organiser » = transmettre son rôle)
-    const { role } = req.body ?? {};
-    if (![...ROLES_ATTRIBUABLES, 'organiser'].includes(role)) {
-      return res.status(400).json({ result: false, error: 'Rôle invalide.' });
-    }
-
-    // 4. Le user connecté a-t-il le droit ? Organisateur ou coorganisateur, rôle accepté
-    const me = await Participant.findOne({ event: event._id, user: user._id, status: 'accepted' });
-    if (!me || !['organiser', 'admin'].includes(me.role)) {
-      return res.status(403).json({
+    if (req.body?.role !== 'organiser') {
+      return res.status(400).json({
         result: false,
-        error: "Seuls l'organisateur et les coorganisateurs peuvent changer les rôles.",
+        error:
+          'Rôle invalide : utilise les demandes de coorganisation pour nommer un coorganisateur.',
       });
     }
-    if (String(user._id) === String(userId)) {
+
+    const me = await findMyParticipation(event, user);
+    if (!me || me.role !== 'organiser') {
       return res
         .status(403)
-        .json({ result: false, error: 'Tu ne peux pas changer ton propre rôle.' });
+        .json({ result: false, error: "Seul l'organisateur peut transmettre son rôle." });
     }
 
-    // 5. La personne visée participe-t-elle à l'event (invitation acceptée) ?
+    const target = mongoose.isValidObjectId(userId)
+      ? await Participant.findOne({ event: event._id, user: userId, status: 'accepted' })
+      : null;
+    if (!target) {
+      return res.status(404).json({ result: false, error: 'Participant introuvable.' });
+    }
+    if (target.role !== 'coorganiser') {
+      return res.status(400).json({
+        result: false,
+        error: "Le rôle d'organisateur se transmet à un coorganisateur.",
+      });
+    }
+
+    target.role = 'organiser';
+    me.role = 'coorganiser';
+    await target.save();
+    await me.save();
+    // Le nouvel organisateur devient aussi l'organisateur de l'event (il pourra le supprimer)
+    await Event.updateOne({ _id: event._id }, { organiser: target.user });
+    return res.json({
+      result: true,
+      participant: { user: target.user, role: target.role },
+      myRole: me.role,
+    });
+  } catch (error) {
+    return res.status(500).json({ result: false, error: error.message });
+  }
+});
+
+/* Envoyer des demandes de coorganisation (organisateur seulement).
+   Body : { userIds: [...] }. Pour chaque user :
+   - déjà organisateur ou coorganisateur → ignoré (alreadyCoorganisers)
+   - demande déjà en attente → ignoré (alreadyRequested)
+   - déjà invité ou participant → on ajoute la demande à sa ligne participants
+   - pas encore invité → on l'invite (guest, invited) avec la demande
+   Chaque nouvelle demande crée une notification « coorganiserRequest ». */
+router.post('/:id/coorganisers', async (req, res) => {
+  try {
+    const loaded = await loadUserAndEvent(req, res);
+    if (!loaded) return;
+    const { user, event } = loaded;
+
+    const me = await findMyParticipation(event, user);
+    if (!me || me.role !== 'organiser') {
+      return res.status(403).json({
+        result: false,
+        error: "Seul l'organisateur peut ajouter des coorganisateurs.",
+      });
+    }
+
+    const { userIds } = req.body ?? {};
+    if (!Array.isArray(userIds) || userIds.length === 0) {
+      return res
+        .status(400)
+        .json({ result: false, error: "userIds doit être un tableau d'ids non vide." });
+    }
+
+    // Ids valides, sans doublon, sans l'organisateur lui-même, et qui existent en base
+    const ids = [...new Set(userIds.map(String))].filter(
+      (id) => mongoose.isValidObjectId(id) && id !== String(user._id),
+    );
+    const existingUsers = await User.find({ _id: { $in: ids } }).select('_id');
+
+    const requested = [];
+    const alreadyCoorganisers = [];
+    const alreadyRequested = [];
+
+    for (const { _id: userId } of existingUsers) {
+      const participation = await Participant.findOne({ event: event._id, user: userId });
+
+      if (participation && ['organiser', 'coorganiser'].includes(participation.role)) {
+        alreadyCoorganisers.push(String(userId));
+        continue;
+      }
+      if (participation?.coorganiserRequest) {
+        alreadyRequested.push(String(userId));
+        continue;
+      }
+
+      if (participation) {
+        participation.coorganiserRequest = true;
+        if (participation.status === 'declined') participation.status = 'invited';
+        await participation.save();
+      } else {
+        await Participant.create({
+          event: event._id,
+          user: userId,
+          role: 'guest',
+          status: 'invited',
+          invitedBy: user._id,
+          coorganiserRequest: true,
+        });
+      }
+
+      await Notification.create({
+        recipient: userId,
+        sender: user._id,
+        event: event._id,
+        type: 'coorganiserRequest',
+      });
+      requested.push(String(userId));
+    }
+
+    return res.json({ result: true, requested, alreadyCoorganisers, alreadyRequested });
+  } catch (error) {
+    return res.status(500).json({ result: false, error: error.message });
+  }
+});
+
+/* Retirer un coorganisateur ou annuler une demande.
+   - l'organisateur retire un coorganisateur (il redevient invité) ou annule une demande en attente
+     (si la personne n'avait pas encore répondu à l'invitation, l'invitation est annulée aussi)
+   - un coorganisateur peut seulement se retirer lui-même (il redevient invité) */
+router.delete('/:id/coorganisers/:userId', async (req, res) => {
+  try {
+    const loaded = await loadUserAndEvent(req, res);
+    if (!loaded) return;
+    const { user, event } = loaded;
+    const { userId } = req.params;
+
+    const me = await findMyParticipation(event, user);
+    if (!me || !['organiser', 'coorganiser'].includes(me.role)) {
+      return res.status(403).json({
+        result: false,
+        error: "Seuls l'organisateur et les coorganisateurs peuvent faire ça.",
+      });
+    }
+
+    const isMe = String(user._id) === String(userId);
+    if (me.role === 'coorganiser' && !isMe) {
+      return res.status(403).json({
+        result: false,
+        error: 'Un coorganisateur peut seulement se retirer lui-même.',
+      });
+    }
+
     const target = mongoose.isValidObjectId(userId)
       ? await Participant.findOne({ event: event._id, user: userId })
       : null;
     if (!target) {
       return res.status(404).json({ result: false, error: 'Participant introuvable.' });
     }
-    if (target.status !== 'accepted') {
-      return res.status(400).json({
-        result: false,
-        error: "Ce participant n'a pas encore accepté l'invitation.",
-      });
-    }
-
-    // 6. On ne touche jamais au rôle de l'organisateur, ni (pour un coorganisateur) à un autre coorganisateur
     if (target.role === 'organiser') {
-      return res
-        .status(403)
-        .json({ result: false, error: "Impossible de retirer son rôle à l'organisateur." });
-    }
-    if (me.role === 'admin' && target.role === 'admin') {
       return res.status(403).json({
         result: false,
-        error: 'Un coorganisateur ne peut pas modifier un autre coorganisateur.',
+        error: "L'organisateur ne peut pas être retiré : il peut transmettre son rôle.",
       });
     }
 
-    // 7. Transmettre le rôle d'organisateur : seulement l'organisateur, et seulement à un coorganisateur
-    if (role === 'organiser') {
-      if (me.role !== 'organiser') {
-        return res
-          .status(403)
-          .json({ result: false, error: "Seul l'organisateur peut transmettre son rôle." });
-      }
-      if (target.role !== 'admin') {
-        return res.status(400).json({
-          result: false,
-          error: "Le rôle d'organisateur se transmet à un coorganisateur.",
-        });
-      }
-      target.role = 'organiser';
-      me.role = 'admin';
+    // Coorganisateur → redevient invité
+    if (target.role === 'coorganiser') {
+      target.role = 'guest';
       await target.save();
-      await me.save();
-      // Le nouvel organisateur devient aussi l'organisateur de l'event (il pourra le supprimer)
-      await Event.updateOne({ _id: event._id }, { organiser: target.user });
-      return res.json({
-        result: true,
-        participant: { user: target.user, role: target.role },
-        myRole: me.role,
+      return res.json({ result: true, participant: { user: target.user, role: target.role } });
+    }
+
+    // Demande en attente → annulée (et l'invitation aussi si la personne n'a pas encore répondu)
+    if (target.coorganiserRequest) {
+      await Notification.deleteMany({
+        recipient: target.user,
+        event: event._id,
+        type: 'coorganiserRequest',
+      });
+      if (target.status === 'invited') {
+        await Participant.deleteOne({ _id: target._id });
+        return res.json({ result: true, participant: null });
+      }
+      target.coorganiserRequest = false;
+      await target.save();
+      return res.json({ result: true, participant: { user: target.user, role: target.role } });
+    }
+
+    return res
+      .status(400)
+      .json({ result: false, error: "Ce participant n'est pas coorganisateur." });
+  } catch (error) {
+    return res.status(500).json({ result: false, error: error.message });
+  }
+});
+
+/* Répondre à une demande de coorganisation (la personne qui l'a reçue).
+   Body : { choice } :
+   - 'both'    → invité + coorganisateur (invitation acceptée, rôle admin)
+   - 'guest'   → invité seulement (invitation acceptée, rôle guest)
+   - 'decline' → refuse les deux : si l'invitation n'était pas encore acceptée, elle est supprimée ;
+                 si la personne participait déjà, elle reste invitée */
+const COORGANISER_CHOICES = ['both', 'guest', 'decline'];
+
+router.put('/:id/coorganiser-request', async (req, res) => {
+  try {
+    const loaded = await loadUserAndEvent(req, res);
+    if (!loaded) return;
+    const { user, event } = loaded;
+
+    const { choice } = req.body ?? {};
+    if (!COORGANISER_CHOICES.includes(choice)) {
+      return res.status(400).json({ result: false, error: 'Choix invalide.' });
+    }
+
+    const participation = await Participant.findOne({ event: event._id, user: user._id });
+    if (!participation?.coorganiserRequest) {
+      return res
+        .status(404)
+        .json({ result: false, error: 'Aucune demande de coorganisation en attente.' });
+    }
+
+    const wasAccepted = participation.status === 'accepted';
+
+    if (choice === 'decline') {
+      if (!wasAccepted) {
+        await Participant.deleteOne({ _id: participation._id });
+        return res.json({ result: true, role: null, status: null });
+      }
+      participation.coorganiserRequest = false;
+      await participation.save();
+      return res.json({ result: true, role: participation.role, status: participation.status });
+    }
+
+    participation.coorganiserRequest = false;
+    participation.status = 'accepted';
+    if (choice === 'both') participation.role = 'coorganiser';
+    await participation.save();
+
+    // Nouvelle participation : l'organisateur est prévenu (comme quand un invité accepte)
+    if (!wasAccepted && String(event.organiser) !== String(user._id)) {
+      await Notification.create({
+        recipient: event.organiser,
+        sender: user._id,
+        event: event._id,
+        type: 'joined',
       });
     }
 
-    // 8. Changement simple : admin, editor ou guest
-    target.role = role;
-    await target.save();
-    return res.json({ result: true, participant: { user: target.user, role: target.role } });
+    return res.json({ result: true, role: participation.role, status: participation.status });
   } catch (error) {
     return res.status(500).json({ result: false, error: error.message });
   }

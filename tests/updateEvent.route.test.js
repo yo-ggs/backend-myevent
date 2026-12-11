@@ -85,7 +85,7 @@ async function addParticipant(event, token, role, status = 'accepted') {
 const update = (event, auth, body) => request(app).put(`/events/${event._id}`).set(auth).send(body);
 
 describe('PUT /events/:id', () => {
-  it.each(['organiser', 'admin', 'editor'])(
+  it.each(['organiser', 'coorganiser'])(
     '%s peut modifier le nom, la date, le type, la description et la visibilité',
     async (role) => {
       const { event, organiserAuth } = await setup();
@@ -206,7 +206,7 @@ describe('PUT /events/:id', () => {
     const { event } = await setup();
     const guest = await addParticipant(event, 'token-guest', 'guest');
     const inconnu = await createLoggedUser('token-inconnu');
-    const editorInvite = await addParticipant(event, 'token-editor', 'editor', 'invited');
+    const editorInvite = await addParticipant(event, 'token-editor', 'coorganiser', 'invited');
 
     for (const { auth } of [guest, inconnu, editorInvite]) {
       const res = await update(event, auth, { title: 'Piraté' });

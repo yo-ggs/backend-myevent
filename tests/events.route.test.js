@@ -201,26 +201,6 @@ describe('POST /events', () => {
       expect(String(notifications[0].sender)).toBe(String(organiser._id));
     });
 
-    it('un éditeur peut aussi inviter', async () => {
-      const { event } = await createEventWithOrganiser();
-      const { user: editor, auth } = await createLoggedUser('editor');
-      await Participant.create({
-        event: event._id,
-        user: editor._id,
-        role: 'editor',
-        status: 'accepted',
-      });
-      const { user: bob } = await createLoggedUser('bob');
-
-      const res = await request(app)
-        .post(`/events/${event._id}/invite`)
-        .set(auth)
-        .send({ userIds: [bob._id] });
-
-      expect(res.statusCode).toBe(200);
-      expect(res.body.invited).toHaveLength(1);
-    });
-
     it('refuse un invité (guest) qui veut inviter (403)', async () => {
       const { event } = await createEventWithOrganiser();
       const { user: guest, auth } = await createLoggedUser('guest');
@@ -244,11 +224,11 @@ describe('POST /events', () => {
 
     it('un admin peut aussi inviter', async () => {
       const { event } = await createEventWithOrganiser();
-      const { user: admin, auth } = await createLoggedUser('admin');
+      const { user: admin, auth } = await createLoggedUser('coorganiser');
       await Participant.create({
         event: event._id,
         user: admin._id,
-        role: 'admin',
+        role: 'coorganiser',
         status: 'accepted',
       });
       const { user: bob } = await createLoggedUser('bob');
@@ -264,11 +244,11 @@ describe('POST /events', () => {
 
     it("refuse un éditeur qui n'a pas encore accepté l'invitation (403)", async () => {
       const { event } = await createEventWithOrganiser();
-      const { user: editor, auth } = await createLoggedUser('editor');
+      const { user: editor, auth } = await createLoggedUser('coorg');
       await Participant.create({
         event: event._id,
         user: editor._id,
-        role: 'editor',
+        role: 'coorganiser',
         status: 'invited',
       });
       const { user: bob } = await createLoggedUser('bob');

@@ -62,7 +62,7 @@ const publish = (event, auth, body) =>
   request(app).post(`/events/${event._id}/publications`).set(auth).send(body);
 
 describe('POST /events/:id/publications (kind = post)', () => {
-  it.each(['organiser', 'admin', 'editor'])(
+  it.each(['organiser', 'coorganiser'])(
     '%s peut publier un post (texte, lien, photos)',
     async (role) => {
       const { event, organiserAuth } = await setup();
@@ -116,7 +116,7 @@ describe('POST /events/:id/publications (kind = post)', () => {
 
   it("editor qui n'a pas encore accepté son invitation → refusé (403)", async () => {
     const { event } = await setup();
-    const { auth } = await addParticipant(event, 'token-editor', 'editor', 'invited');
+    const { auth } = await addParticipant(event, 'token-editor', 'coorganiser', 'invited');
     const res = await publish(event, auth, { kind: 'post', post: { content: 'Coucou' } });
     expect(res.statusCode).toBe(403);
   });
@@ -242,7 +242,7 @@ describe('DELETE /publications/:id', () => {
   // Un post avec 2 photos, publié par un admin
   async function setupPost() {
     const base = await setup();
-    const admin = await addParticipant(base.event, 'token-admin', 'admin');
+    const admin = await addParticipant(base.event, 'token-admin', 'coorganiser');
     const publication = await Publication.create({
       event: base.event._id,
       author: admin.user._id,
@@ -271,7 +271,7 @@ describe('DELETE /publications/:id', () => {
     expect(await Publication.countDocuments()).toBe(0);
   });
 
-  it.each(['editor', 'admin', 'guest'])(
+  it.each(['coorganiser', 'guest'])(
     "un %s qui n'est pas l'auteur ne peut pas supprimer (403)",
     async (role) => {
       const { event, publication } = await setupPost();

@@ -4,7 +4,7 @@ const Event = require('../models/events');
 const Participant = require('../models/participants');
 
 // Rôles qui gèrent l'event : modifier, publier, voir la liste des invités même masquée
-const MANAGER_ROLES = ['organiser', 'admin', 'editor'];
+const MANAGER_ROLES = ['organiser', 'coorganiser'];
 
 /**
  * Vérifie qu'un utilisateur (ou un visiteur non connecté, user = null) peut voir un event.

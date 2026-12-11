@@ -22,20 +22,23 @@ URL de base en local : `http://localhost:3000`
 
 ## Sommaire
 
-| Méthode | Route                                        | Description                                                                                   | Protégée | État                   |
-| ------- | -------------------------------------------- | --------------------------------------------------------------------------------------------- | -------- | ---------------------- |
-| POST    | `/users/signup`                              | Créer un compte et envoyer l'e-mail de validation                                             | Non      | ✅                     |
-| GET     | `/users/verify/:token`                       | Valider son adresse e-mail (lien reçu par e-mail)                                             | Non      | ✅                     |
-| POST    | `/users/resend-email`                        | Renvoyer l'e-mail de validation (nouveau lien)                                                | Oui      | ✅                     |
-| GET     | `/users/me`                                  | Infos du user connecté, dont `isVerified`                                                     | Oui      | ✅                     |
-| POST    | `/users/signin`                              | Se connecter                                                                                  | Non      | ✅                     |
-| GET     | `/users/search`                              | Chercher des users par prénom ou nom (écran Inviter)                                          | Oui      | ✅                     |
-| POST    | `/events`                                    | Créer un event                                                                                | Oui      | ✅                     |
-| POST    | `/events/:eventId/join`                      | Rejoindre un event public                                                                     | Oui      | ✅                     |
-| PUT     | `/events/:eventId/participants/:userId/role` | Changer le rôle d'un participant (admin, editor, guest) ou transmettre le rôle d'organisateur | Oui      | ✅                     |
-| GET     | `/events/:eventId/participants`              | Liste des participants d'un event (organiser, admin, editor)                                  | Oui      | ✅                     |
-| POST    | `/publications`                              | Publier dans un event                                                                         | Oui      | 🔴 à coder (test prêt) |
-| POST    | `/api/upload`                                | Envoyer une image ou une vidéo sur Cloudinary                                                 | Non      | ✅                     |
+| Méthode | Route                                        | Description                                                                      | Protégée | État                   |
+| ------- | -------------------------------------------- | -------------------------------------------------------------------------------- | -------- | ---------------------- |
+| POST    | `/users/signup`                              | Créer un compte et envoyer l'e-mail de validation                                | Non      | ✅                     |
+| GET     | `/users/verify/:token`                       | Valider son adresse e-mail (lien reçu par e-mail)                                | Non      | ✅                     |
+| POST    | `/users/resend-email`                        | Renvoyer l'e-mail de validation (nouveau lien)                                   | Oui      | ✅                     |
+| GET     | `/users/me`                                  | Infos du user connecté, dont `isVerified`                                        | Oui      | ✅                     |
+| POST    | `/users/signin`                              | Se connecter                                                                     | Non      | ✅                     |
+| GET     | `/users/search`                              | Chercher des users par prénom ou nom (écran Inviter)                             | Oui      | ✅                     |
+| POST    | `/events`                                    | Créer un event                                                                   | Oui      | ✅                     |
+| POST    | `/events/:eventId/join`                      | Rejoindre un event public                                                        | Oui      | ✅                     |
+| PUT     | `/events/:eventId/participants/:userId/role` | Transmettre le rôle d'organisateur à un coorganisateur (`{ role: "organiser" }`) | Oui      | ✅                     |
+| POST    | `/events/:eventId/coorganisers`              | Envoyer des demandes de coorganisation (organisateur)                            | Oui      | ✅                     |
+| DELETE  | `/events/:eventId/coorganisers/:userId`      | Retirer un coorganisateur, se retirer soi-même ou annuler une demande            | Oui      | ✅                     |
+| PUT     | `/events/:eventId/coorganiser-request`       | Répondre à une demande de coorganisation : `both`, `guest` ou `decline`          | Oui      | ✅                     |
+| GET     | `/events/:eventId/participants`              | Liste des participants d'un event (organisateur, coorganisateurs)                | Oui      | ✅                     |
+| POST    | `/publications`                              | Publier dans un event                                                            | Oui      | 🔴 à coder (test prêt) |
+| POST    | `/api/upload`                                | Envoyer une image ou une vidéo sur Cloudinary                                    | Non      | ✅                     |
 
 > Les routes 🔴 sont développées en **TDD** : leur test existe déjà dans `tests/` et décrit le contrat ci-dessous. La route est terminée quand son test passe au vert (`yarn test <nom>`).
 
@@ -312,12 +315,12 @@ Les ids en double, l'inviteur lui-même et les users introuvables sont ignorés.
 
 **Erreurs**
 
-| Code | Body                                                                                                | Cas                                                                            |
-| ---- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| 400  | `{ "result": false, "error": "userIds doit être un tableau d'ids non vide." }`                      | `userIds` absent, vide ou pas un tableau                                       |
-| 401  | `{ "result": false, "error": "Non connecté." }`                                                     | Header `Authorization` absent ou token invalide                                |
-| 403  | `{ "result": false, "error": "Seuls l'organisateur, les admins et les éditeurs peuvent inviter." }` | Connecté, mais `guest`, pas participant de l'event, ou rôle pas encore accepté |
-| 404  | `{ "result": false, "error": "Event introuvable." }`                                                | Id d'event inconnu ou mal formé                                                |
+| Code | Body                                                                                            | Cas                                                                            |
+| ---- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| 400  | `{ "result": false, "error": "userIds doit être un tableau d'ids non vide." }`                  | `userIds` absent, vide ou pas un tableau                                       |
+| 401  | `{ "result": false, "error": "Non connecté." }`                                                 | Header `Authorization` absent ou token invalide                                |
+| 403  | `{ "result": false, "error": "Seuls l'organisateur, et les coorganisateurs peuvent inviter." }` | Connecté, mais `guest`, pas participant de l'event, ou rôle pas encore accepté |
+| 404  | `{ "result": false, "error": "Event introuvable." }`                                            | Id d'event inconnu ou mal formé                                                |
 
 ### GET /events/:eventId/participants
 
@@ -471,3 +474,19 @@ Description en une phrase.
 | ---- | ------------------------------------- | --- |
 | 400  | `{ "result": false, "error": "..." }` | ... |
 ````
+
+### Coorganisateurs
+
+Rôles : l'`organiser` fait tout ; un coorganisateur (`coorganisateur`) fait tout sauf supprimer l'event, ajouter ou retirer un autre coorganisateur, ou toucher à l'organisateur. Il peut se retirer lui-même (il redevient `guest`).
+
+Rôles possibles dans `participants.role` : `organiser`, `coorganiser`, `guest` (l'ancien rôle `editor` est supprimé : éditeur = invité ; `admin` est renommé `coorganiser`).
+
+**POST /events/:eventId/coorganisers** (organisateur) — body `{ "userIds": ["..."] }`. Chaque user reçoit une notification `coorganiserRequest` ; sa ligne `participants` passe à `coorganiserRequest: true` (créée en `guest` / `invited` s'il n'était pas invité). Réponse : `{ result, requested, alreadyCoorganisers, alreadyRequested }`. Erreurs : 400 (userIds vide), 401, 403 (pas organisateur), 404.
+
+**DELETE /events/:eventId/coorganisers/:userId** — l'organisateur retire un coorganisateur (→ `guest`) ou annule une demande (si l'invitation n'était pas acceptée, elle est supprimée) ; un coorganisateur peut seulement se retirer lui-même. Erreurs : 400 (pas coorganisateur), 401, 403, 404.
+
+**PUT /events/:eventId/coorganiser-request** (la personne qui a reçu la demande) — body `{ "choice": "both" | "guest" | "decline" }` : invité + coorganisateur, invité seulement, ou refuser les deux (si l'invitation n'était pas acceptée, la participation est supprimée ; sinon on reste invité). Réponse : `{ result, role, status }`. Erreurs : 400 (choix invalide), 401, 404 (pas de demande en attente).
+
+**GET /notifications** — une notification `coorganiserRequest` contient aussi `requestPending` (la demande attend une réponse) et `participantRole` (rôle actuel, `null` si plus dans l'event).
+
+**GET /events/:eventId/participants** — chaque ligne contient aussi `coorganiserRequest`.
