@@ -31,13 +31,35 @@ router.get('/', async (req, res) => {
     const participations = await Participant.find({
       user: recipient,
       event: { $in: invitations.map(({ event }) => event._id) },
-    }).select('event status').lean();
+    })
+      .select('event status')
+      .lean();
     const statusByEvent = new Map(
       participations.map(({ event, status }) => [String(event), status]),
     );
 
     for (const notification of invitations) {
       notification.participationStatus = statusByEvent.get(String(notification.event._id)) ?? null;
+    }
+  }
+
+  // Une demande de coorganisation : encore en attente ? (sinon les boutons de réponse disparaissent)
+  const requests = notifications.filter(
+    ({ type, event }) => type === 'coorganiserRequest' && event,
+  );
+  if (requests.length > 0) {
+    const participations = await Participant.find({
+      user: recipient,
+      event: { $in: requests.map(({ event }) => event._id) },
+    })
+      .select('event role coorganiserRequest')
+      .lean();
+    const byEvent = new Map(participations.map((p) => [String(p.event), p]));
+
+    for (const notification of requests) {
+      const participation = byEvent.get(String(notification.event._id));
+      notification.requestPending = participation?.coorganiserRequest === true;
+      notification.participantRole = participation?.role ?? null; // null : invitation refusée
     }
   }
 
@@ -58,14 +80,18 @@ function setReadState(isRead) {
     const { id } = req.params;
 
     if (!/^[a-f0-9]{24}$/i.test(id)) {
-      return res.status(400).json({ result: false, error: 'Identifiant de notification invalide.' });
+      return res
+        .status(400)
+        .json({ result: false, error: 'Identifiant de notification invalide.' });
     }
 
     const notification = await Notification.findOneAndUpdate(
       { _id: id, recipient: res.locals.recipient },
       { $set: { isRead } },
       { returnDocument: 'after' },
-    ).select('_id isRead').lean();
+    )
+      .select('_id isRead')
+      .lean();
 
     if (!notification) {
       return res.status(404).json({ result: false, error: 'Notification introuvable.' });

@@ -10,18 +10,37 @@ URL de base en local : `http://localhost:3000`
 - En cas d'erreur : `{ result: false, error: "message" }` avec un code HTTP adapté.
 - Routes protégées : envoyer le header `Authorization: Bearer <token>` (le token est renvoyé à la connexion).
 
-| Code | Signification |
-|---|---|
-| 200 | OK |
-| 201 | Ressource créée |
-| 400 | Requête invalide (champ manquant, mauvais format…) |
-| 401 | Non connecté ou token invalide |
-| 403 | Connecté, mais pas le droit (ex. un `guest` qui modifie un event) |
-| 404 | Ressource introuvable |
-| 500 | Erreur serveur |
+| Code | Signification                                                     |
+| ---- | ----------------------------------------------------------------- |
+| 200  | OK                                                                |
+| 201  | Ressource créée                                                   |
+| 400  | Requête invalide (champ manquant, mauvais format…)                |
+| 401  | Non connecté ou token invalide                                    |
+| 403  | Connecté, mais pas le droit (ex. un `guest` qui modifie un event) |
+| 404  | Ressource introuvable                                             |
+| 500  | Erreur serveur                                                    |
 
 ## Sommaire
 
+| Méthode | Route                                        | Description                                                                      | Protégée | État                   |
+| ------- | -------------------------------------------- | -------------------------------------------------------------------------------- | -------- | ---------------------- |
+| POST    | `/users/signup`                              | Créer un compte et envoyer l'e-mail de validation                                | Non      | ✅                     |
+| GET     | `/users/verify/:token`                       | Valider son adresse e-mail (lien reçu par e-mail)                                | Non      | ✅                     |
+| POST    | `/users/resend-email`                        | Renvoyer l'e-mail de validation (nouveau lien)                                   | Oui      | ✅                     |
+| GET     | `/users/me`                                  | Infos du user connecté, dont `isVerified`                                        | Oui      | ✅                     |
+| POST    | `/users/signin`                              | Se connecter                                                                     | Non      | ✅                     |
+| GET     | `/users/search`                              | Chercher des users par prénom ou nom (écran Inviter)                             | Oui      | ✅                     |
+| POST    | `/events`                                    | Créer un event                                                                   | Oui      | ✅                     |
+| POST    | `/events/:eventId/join`                      | Rejoindre un event public                                                        | Oui      | ✅                     |
+| PUT     | `/events/:eventId/participants/:userId/role` | Transmettre le rôle d'organisateur à un coorganisateur (`{ role: "organiser" }`) | Oui      | ✅                     |
+| POST    | `/events/:eventId/coorganisers`              | Envoyer des demandes de coorganisation (organisateur)                            | Oui      | ✅                     |
+| DELETE  | `/events/:eventId/coorganisers/:userId`      | Retirer un coorganisateur, se retirer soi-même ou annuler une demande            | Oui      | ✅                     |
+| PUT     | `/events/:eventId/coorganiser-request`       | Répondre à une demande de coorganisation : `both`, `guest` ou `decline`          | Oui      | ✅                     |
+| GET     | `/events/:eventId/participants`              | Liste des participants d'un event (organisateur, coorganisateurs)                | Oui      | ✅                     |
+| POST    | `/publications`                              | Publier dans un event                                                            | Oui      | 🔴 à coder (test prêt) |
+| POST    | `/api/upload`                                | Envoyer une image ou une vidéo sur Cloudinary                                    | Non      | ✅                     |
+
+=======
 | Méthode | Route | Description | Protégée | État |
 |---|---|---|---|---|
 | POST | `/users/signup` | Créer un compte et envoyer l'e-mail de validation | Non | ✅ |
@@ -44,6 +63,8 @@ URL de base en local : `http://localhost:3000`
 | POST | `/publications` | Publier dans un event | Oui | 🔴 à coder (test prêt) |
 | POST | `/api/upload` | Envoyer une image ou une vidéo sur Cloudinary | Non | ✅ |
 
+> > > > > > > 03ef084d6ae2976c0b7c75c0e5c77f331979a2eb
+
 > Les routes 🔴 sont développées en **TDD** : leur test existe déjà dans `tests/` et décrit le contrat ci-dessous. La route est terminée quand son test passe au vert (`yarn test <nom>`).
 
 ---
@@ -60,13 +81,13 @@ Un `verificationToken` est aussi généré, puis un e-mail contenant le lien de 
 
 **Body** (`multipart/form-data`, ou JSON / form-urlencoded si aucune photo n'est envoyée)
 
-| Champ | Type | Obligatoire | Description |
-|---|---|---|---|
-| `firstname` | String | oui | Prénom |
-| `lastname` | String | oui | Nom |
-| `email` | String | oui | Adresse e-mail (unique) |
-| `password` | String | oui | Mot de passe en clair, hashé par le serveur |
-| `photo` | Fichier | non | Image d'avatar (envoyée sur Cloudinary) |
+| Champ       | Type    | Obligatoire | Description                                 |
+| ----------- | ------- | ----------- | ------------------------------------------- |
+| `firstname` | String  | oui         | Prénom                                      |
+| `lastname`  | String  | oui         | Nom                                         |
+| `email`     | String  | oui         | Adresse e-mail (unique)                     |
+| `password`  | String  | oui         | Mot de passe en clair, hashé par le serveur |
+| `photo`     | Fichier | non         | Image d'avatar (envoyée sur Cloudinary)     |
 
 **Réponse 201**
 
@@ -88,10 +109,10 @@ Un `verificationToken` est aussi généré, puis un e-mail contenant le lien de 
 
 **Erreurs**
 
-| Code | Body | Cas |
-|---|---|---|
-| 400 | `{ "result": false, "error": "Tous les champs sont obligatoires." }` | `firstname`, `lastname`, `email` ou `password` manquant |
-| 409 | `{ "result": false, "error": "Cet email est déjà utilisé." }` | Email déjà utilisé |
+| Code | Body                                                                 | Cas                                                     |
+| ---- | -------------------------------------------------------------------- | ------------------------------------------------------- |
+| 400  | `{ "result": false, "error": "Tous les champs sont obligatoires." }` | `firstname`, `lastname`, `email` ou `password` manquant |
+| 409  | `{ "result": false, "error": "Cet email est déjà utilisé." }`        | Email déjà utilisé                                      |
 
 > L'e-mail part du Gmail du projet et peut être envoyé à n'importe quelle adresse (environ 500 envois par jour). En local, `BACKEND_URL` doit contenir l'IP du Mac et non `localhost`, sinon le lien ne s'ouvre pas sur le téléphone.
 
@@ -105,10 +126,23 @@ Valide l'adresse e-mail. C'est la route ouverte par le lien reçu par e-mail : e
 
 **Réponse** : une **page HTML** (et non du JSON), puisque la route est ouverte dans le navigateur depuis l'e-mail. La page est fabriquée par `modules/htmlPage.js` (`htmlPage(titre, message)`, aux couleurs de l'app, adaptée au téléphone). L'app n'appelle jamais cette route : l'écran « Validation e-mail » suit `isVerified` avec `GET /users/me`.
 
+```json
+{ "result": true, "message": "Adresse e-mail validée." }
+```
+
+**Erreurs**
+
+| Code | Body                                                                           | Cas                                 |
+| ---- | ------------------------------------------------------------------------------ | ----------------------------------- |
+| 400  | `{ "result": false, "error": "Lien de validation invalide ou déjà utilisé." }` | Token inconnu, ou lien déjà utilisé |
+
+=======
 | Code | Titre de la page | Cas |
 |---|---|---|
 | 200 | « Adresse validée ✅ » : le compte est activé, on peut retourner dans l'app | Bon token |
 | 400 | « Lien invalide » | Token inconnu, ou lien déjà utilisé |
+
+> > > > > > > 03ef084d6ae2976c0b7c75c0e5c77f331979a2eb
 
 ### POST /users/resend-email
 
@@ -126,11 +160,11 @@ Renvoie l'e-mail de validation (bouton « Renvoyer l'email » de l'écran 01b2).
 
 **Erreurs**
 
-| Code | Body | Cas |
-|---|---|---|
-| 400 | `{ "result": false, "error": "Adresse e-mail déjà validée." }` | Le compte est déjà validé |
-| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
-| 500 | `{ "result": false, "error": "L'e-mail n'a pas pu être envoyé." }` | Gmail a refusé l'envoi, par exemple mauvais `GMAIL_APP_PASSWORD` (détail dans les logs du serveur) |
+| Code | Body                                                               | Cas                                                                                                |
+| ---- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| 400  | `{ "result": false, "error": "Adresse e-mail déjà validée." }`     | Le compte est déjà validé                                                                          |
+| 401  | `{ "result": false, "error": "Non connecté." }`                    | Header `Authorization` absent ou token invalide                                                    |
+| 500  | `{ "result": false, "error": "L'e-mail n'a pas pu être envoyé." }` | Gmail a refusé l'envoi, par exemple mauvais `GMAIL_APP_PASSWORD` (détail dans les logs du serveur) |
 
 ### GET /users/me
 
@@ -168,9 +202,9 @@ Le mot de passe, le `verificationToken` et l'`emailChangeToken` ne sont jamais r
 
 **Erreurs**
 
-| Code | Body | Cas |
-|---|---|---|
-| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+| Code | Body                                            | Cas                                             |
+| ---- | ----------------------------------------------- | ----------------------------------------------- |
+| 401  | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
 
 ### PUT /users/me
 
@@ -197,10 +231,10 @@ Modifie le prénom et le nom du user connecté (modale « Modifier » de l'écra
 
 **Erreurs**
 
-| Code | Body | Cas |
-|---|---|---|
-| 400 | `{ "result": false, "error": "Prénom et nom obligatoires." }` | Prénom ou nom absent ou vide |
-| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+| Code | Body                                                          | Cas                                             |
+| ---- | ------------------------------------------------------------- | ----------------------------------------------- |
+| 400  | `{ "result": false, "error": "Prénom et nom obligatoires." }` | Prénom ou nom absent ou vide                    |
+| 401  | `{ "result": false, "error": "Non connecté." }`               | Header `Authorization` absent ou token invalide |
 
 ### PUT /users/me/avatar
 
@@ -227,10 +261,10 @@ Change la photo de profil du user connecté (modale « Modifier » de l'écran P
 
 **Erreurs**
 
-| Code | Body | Cas |
-|---|---|---|
-| 400 | `{ "result": false, "error": "Une image est obligatoire." }` | Pas de fichier `photo`, ou fichier qui n'est pas une image |
-| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+| Code | Body                                                         | Cas                                                        |
+| ---- | ------------------------------------------------------------ | ---------------------------------------------------------- |
+| 400  | `{ "result": false, "error": "Une image est obligatoire." }` | Pas de fichier `photo`, ou fichier qui n'est pas une image |
+| 401  | `{ "result": false, "error": "Non connecté." }`              | Header `Authorization` absent ou token invalide            |
 
 ### PUT /users/me/password
 
@@ -248,11 +282,11 @@ Change le mot de passe du user connecté (modale « Modifier mon mot de passe »
 
 **Erreurs**
 
-| Code | Body | Cas |
-|---|---|---|
-| 400 | `{ "result": false, "error": "Mot de passe actuel et nouveau mot de passe obligatoires." }` | Un des deux champs absent ou vide |
-| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
-| 403 | `{ "result": false, "error": "Mot de passe actuel incorrect." }` | Le mot de passe actuel ne correspond pas. Code 403 et non 401, pour ne pas le confondre avec un token invalide |
+| Code | Body                                                                                        | Cas                                                                                                            |
+| ---- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| 400  | `{ "result": false, "error": "Mot de passe actuel et nouveau mot de passe obligatoires." }` | Un des deux champs absent ou vide                                                                              |
+| 401  | `{ "result": false, "error": "Non connecté." }`                                             | Header `Authorization` absent ou token invalide                                                                |
+| 403  | `{ "result": false, "error": "Mot de passe actuel incorrect." }`                            | Le mot de passe actuel ne correspond pas. Code 403 et non 401, pour ne pas le confondre avec un token invalide |
 
 ### PUT /users/me/email
 
@@ -272,13 +306,13 @@ Une nouvelle demande écrase la précédente : seul le dernier lien envoyé marc
 
 **Erreurs**
 
-| Code | Body | Cas |
-|---|---|---|
-| 400 | `{ "result": false, "error": "Nouvelle adresse et mot de passe obligatoires." }` | Un des deux champs absent ou vide |
-| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
-| 403 | `{ "result": false, "error": "Mot de passe incorrect." }` | Mauvais mot de passe |
-| 409 | `{ "result": false, "error": "Cet email est déjà utilisé." }` | Adresse déjà utilisée par un compte (y compris la sienne) |
-| 500 | `{ "result": false, "error": "L'e-mail n'a pas pu être envoyé." }` | Échec de l'envoi de l'e-mail |
+| Code | Body                                                                             | Cas                                                       |
+| ---- | -------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| 400  | `{ "result": false, "error": "Nouvelle adresse et mot de passe obligatoires." }` | Un des deux champs absent ou vide                         |
+| 401  | `{ "result": false, "error": "Non connecté." }`                                  | Header `Authorization` absent ou token invalide           |
+| 403  | `{ "result": false, "error": "Mot de passe incorrect." }`                        | Mauvais mot de passe                                      |
+| 409  | `{ "result": false, "error": "Cet email est déjà utilisé." }`                    | Adresse déjà utilisée par un compte (y compris la sienne) |
+| 500  | `{ "result": false, "error": "L'e-mail n'a pas pu être envoyé." }`               | Échec de l'envoi de l'e-mail                              |
 
 ### GET /users/confirm-email/:token
 
@@ -288,22 +322,22 @@ Lien reçu à la nouvelle adresse. Si le token existe et n'a pas expiré, et que
 
 **Réponse** : une **page HTML** (et non du JSON), comme `GET /users/verify/:token`, fabriquée par `modules/htmlPage.js`. De retour dans l'app, l'écran Profil recharge `GET /users/me` et affiche la nouvelle adresse.
 
-| Code | Titre de la page | Cas |
-|---|---|---|
-| 200 | « Adresse modifiée ✅ » | Bon token, pas expiré, adresse toujours libre |
-| 400 | « Lien invalide ou expiré » | Token inconnu, déjà utilisé, remplacé par une demande plus récente, ou plus de 24 h |
-| 409 | « Adresse déjà utilisée » | Un autre compte a pris cette adresse depuis la demande |
+| Code | Titre de la page            | Cas                                                                                 |
+| ---- | --------------------------- | ----------------------------------------------------------------------------------- |
+| 200  | « Adresse modifiée ✅ »     | Bon token, pas expiré, adresse toujours libre                                       |
+| 400  | « Lien invalide ou expiré » | Token inconnu, déjà utilisé, remplacé par une demande plus récente, ou plus de 24 h |
+| 409  | « Adresse déjà utilisée »   | Un autre compte a pris cette adresse depuis la demande                              |
 
 ### DELETE /users/me
 
 Supprime le compte du user connecté (modale « Supprimer mon compte » de l'écran Profil). **Action irréversible**, protégée par le mot de passe actuel. Sont supprimés :
 
-| Quoi | Détail |
-|---|---|
-| Le compte | Le document `users`. Son token ne marche plus, et on ne peut plus se connecter avec cette adresse |
-| Sa photo | Son avatar sur Cloudinary |
-| Les events qu'il organise | Avec tout leur contenu, comme `DELETE /events/:id` : participants, publications, messages, notifications, couverture et photos des posts sur Cloudinary. Les invités perdent donc l'event |
-| Ses traces dans les events des autres | Ses participations, ses publications (et leurs photos Cloudinary), ses messages, ses notifications reçues et envoyées, ses likes, ses commentaires et ses votes aux sondages |
+| Quoi                                  | Détail                                                                                                                                                                                    |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Le compte                             | Le document `users`. Son token ne marche plus, et on ne peut plus se connecter avec cette adresse                                                                                         |
+| Sa photo                              | Son avatar sur Cloudinary                                                                                                                                                                 |
+| Les events qu'il organise             | Avec tout leur contenu, comme `DELETE /events/:id` : participants, publications, messages, notifications, couverture et photos des posts sur Cloudinary. Les invités perdent donc l'event |
+| Ses traces dans les events des autres | Ses participations, ses publications (et leurs photos Cloudinary), ses messages, ses notifications reçues et envoyées, ses likes, ses commentaires et ses votes aux sondages              |
 
 Les images Cloudinary sont supprimées en dernier, avec `Promise.allSettled` : si Cloudinary ne répond pas, le compte est quand même supprimé (l'erreur est seulement affichée dans la console du serveur).
 
@@ -321,11 +355,11 @@ Pas encore géré : les likes de commentaires, `readBy` des messages et `invited
 
 **Erreurs**
 
-| Code | Body | Cas |
-|---|---|---|
-| 400 | `{ "result": false, "error": "Mot de passe obligatoire." }` | Pas de mot de passe |
-| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
-| 403 | `{ "result": false, "error": "Mot de passe incorrect." }` | Mauvais mot de passe : rien n'est supprimé |
+| Code | Body                                                        | Cas                                             |
+| ---- | ----------------------------------------------------------- | ----------------------------------------------- |
+| 400  | `{ "result": false, "error": "Mot de passe obligatoire." }` | Pas de mot de passe                             |
+| 401  | `{ "result": false, "error": "Non connecté." }`             | Header `Authorization` absent ou token invalide |
+| 403  | `{ "result": false, "error": "Mot de passe incorrect." }`   | Mauvais mot de passe : rien n'est supprimé      |
 
 ### GET /users/search
 
@@ -335,9 +369,9 @@ Cherche des users par prénom ou nom (écran 04c « Inviter »). Dès la 1ʳᵉ 
 
 **Query**
 
-| Champ | Type | Obligatoire | Description |
-|---|---|---|---|
-| `q` | string | non | Texte tapé. Vide ou absent → `users: []` |
+| Champ | Type   | Obligatoire | Description                              |
+| ----- | ------ | ----------- | ---------------------------------------- |
+| `q`   | string | non         | Texte tapé. Vide ou absent → `users: []` |
 
 **Réponse 200**
 
@@ -345,7 +379,12 @@ Cherche des users par prénom ou nom (écran 04c « Inviter »). Dès la 1ʳᵉ 
 {
   "result": true,
   "users": [
-    { "_id": "665f...", "firstname": "Bob", "lastname": "Martin", "avatar": { "url": "https://res.cloudinary.com/..." } }
+    {
+      "_id": "665f...",
+      "firstname": "Bob",
+      "lastname": "Martin",
+      "avatar": { "url": "https://res.cloudinary.com/..." }
+    }
   ]
 }
 ```
@@ -354,9 +393,9 @@ L'e-mail, le mot de passe et le token ne sont jamais renvoyés.
 
 **Erreurs**
 
-| Code | Body | Cas |
-|---|---|---|
-| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+| Code | Body                                            | Cas                                             |
+| ---- | ----------------------------------------------- | ----------------------------------------------- |
+| 401  | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
 
 ### POST /users/signin
 
@@ -370,9 +409,9 @@ L'e-mail, le mot de passe et le token ne sont jamais renvoyés.
 
 **Erreurs**
 
-| Code | Cas |
-|---|---|
-| 401 | Email inconnu ou mauvais mot de passe |
+| Code | Cas                                   |
+| ---- | ------------------------------------- |
+| 401  | Email inconnu ou mauvais mot de passe |
 
 ### POST /users/signout
 
@@ -390,9 +429,9 @@ Déconnexion : remplace le token du user par un nouveau. L'ancien token ne march
 
 **Erreurs**
 
-| Code | Body | Cas |
-|---|---|---|
-| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+| Code | Body                                            | Cas                                             |
+| ---- | ----------------------------------------------- | ----------------------------------------------- |
+| 401  | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
 
 ---
 
@@ -408,32 +447,49 @@ Crée un event. L'utilisateur connecté en devient l'`organiser`, et une entrée
 
 **Body** (`multipart/form-data` si une couverture est envoyée, sinon JSON). Ne pas envoyer `organiser` : il est déduit du token.
 
-| Champ | Type | Obligatoire | Description |
-|---|---|---|---|
-| `title` | String | oui | Nom de l'event |
-| `date` | String (date ISO) | oui | Date et heure |
-| `type` | String | oui | `anniv`, `mariage`, `apero`, `concert` ou `autre` |
-| `format` | String | oui | `inPerson` ou `virtual` |
-| `visibility` | String | oui | `public` ou `private` |
-| `showGuestList` | Boolean (ou `"true"` / `"false"`) | oui | Afficher la liste des invités |
-| `address` | String | si `format = inPerson` | Adresse en texte, transformée en coordonnées par la route |
-| `onlineUrl` | String | si `format = virtual` | Lien de l'event en ligne |
-| `coverImage` | Fichier image | non | Couverture (envoyée sur Cloudinary) |
+| Champ           | Type                              | Obligatoire            | Description                                               |
+| --------------- | --------------------------------- | ---------------------- | --------------------------------------------------------- |
+| `title`         | String                            | oui                    | Nom de l'event                                            |
+| `date`          | String (date ISO)                 | oui                    | Date et heure                                             |
+| `type`          | String                            | oui                    | `anniv`, `mariage`, `apero`, `concert` ou `autre`         |
+| `format`        | String                            | oui                    | `inPerson` ou `virtual`                                   |
+| `visibility`    | String                            | oui                    | `public` ou `private`                                     |
+| `showGuestList` | Boolean (ou `"true"` / `"false"`) | oui                    | Afficher la liste des invités                             |
+| `address`       | String                            | si `format = inPerson` | Adresse en texte, transformée en coordonnées par la route |
+| `onlineUrl`     | String                            | si `format = virtual`  | Lien de l'event en ligne                                  |
+| `coverImage`    | Fichier image                     | non                    | Couverture (envoyée sur Cloudinary)                       |
 
 **Réponse 201**
 
 ```json
-{ "result": true, "event": { "_id": "...", "title": "...", "organiser": "<id de l'utilisateur>", "location": { "address": "...", "city": "Paris", "type": "Point", "coordinates": [2.35, 48.85] }, "...": "..." } }
+{
+  "result": true,
+  "event": {
+    "_id": "...",
+    "title": "...",
+    "organiser": "<id de l'utilisateur>",
+    "location": {
+      "address": "...",
+      "city": "Paris",
+      "type": "Point",
+      "coordinates": [2.35, 48.85]
+    },
+    "...": "..."
+  }
+}
 ```
 
 **Erreurs**
 
-| Code | Cas |
-|---|---|
-| 400 | Champ obligatoire manquant ou invalide, adresse absente (sur place) ou introuvable, lien absent (en ligne), couverture qui n'est pas une seule image |
-| 401 | Non connecté |
-| 500 | Échec de l'enregistrement (l'event est alors supprimé) |
-| 502 | API de géocodage indisponible |
+| Code | Cas                                                                                                                                                  |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --- |
+| 400  | Champ obligatoire manquant ou invalide, adresse absente (sur place) ou introuvable, lien absent (en ligne), couverture qui n'est pas une seule image |
+| 401  | Non connecté                                                                                                                                         |
+| 403  | Event privé (il faut une invitation)                                                                                                                 |
+| 404  | Event introuvable                                                                                                                                    |
+| 409  | Déjà participant de cet event                                                                                                                        |     |
+| 500  | Échec de l'enregistrement (l'event est alors supprimé)                                                                                               |
+| 502  | API de géocodage indisponible                                                                                                                        |
 
 ### POST /events/:eventId/join
 
@@ -449,10 +505,10 @@ L'utilisateur connecté rejoint un event public : une entrée `participants` est
 
 **Erreurs**
 
-| Code | Cas |
-|---|---|
-| 401 | Non connecté |
-| 409 | Déjà participant de cet event |
+| Code | Cas                           |
+| ---- | ----------------------------- |
+| 401  | Non connecté                  |
+| 409  | Déjà participant de cet event |
 
 ### POST /events/:eventId/invite
 
@@ -464,9 +520,9 @@ Les ids en double, l'inviteur lui-même et les users introuvables sont ignorés.
 
 **Body** (JSON)
 
-| Champ | Type | Obligatoire | Description |
-|---|---|---|---|
-| `userIds` | ObjectId[] | oui | Ids des users à inviter (tableau non vide) |
+| Champ     | Type       | Obligatoire | Description                                |
+| --------- | ---------- | ----------- | ------------------------------------------ |
+| `userIds` | ObjectId[] | oui         | Ids des users à inviter (tableau non vide) |
 
 **Réponse 200**
 
@@ -476,12 +532,12 @@ Les ids en double, l'inviteur lui-même et les users introuvables sont ignorés.
 
 **Erreurs**
 
-| Code | Body | Cas |
-|---|---|---|
-| 400 | `{ "result": false, "error": "userIds doit être un tableau d'ids non vide." }` | `userIds` absent, vide ou pas un tableau |
-| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
-| 403 | `{ "result": false, "error": "Seuls l'organisateur et les coorganisateurs peuvent inviter." }` | Connecté, mais `guest`, pas participant de l'event, ou rôle pas encore accepté |
-| 404 | `{ "result": false, "error": "Event introuvable." }` | Id d'event inconnu ou mal formé |
+| Code | Body                                                                                            | Cas                                                                            |
+| ---- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| 400  | `{ "result": false, "error": "userIds doit être un tableau d'ids non vide." }`                  | `userIds` absent, vide ou pas un tableau                                       |
+| 401  | `{ "result": false, "error": "Non connecté." }`                                                 | Header `Authorization` absent ou token invalide                                |
+| 403  | `{ "result": false, "error": "Seuls l'organisateur, et les coorganisateurs peuvent inviter." }` | Connecté, mais `guest`, pas participant de l'event, ou rôle pas encore accepté |
+| 404  | `{ "result": false, "error": "Event introuvable." }`                                            | Id d'event inconnu ou mal formé                                                |
 
 ### GET /events/:eventId/participants
 
@@ -497,7 +553,12 @@ Liste les participants d'un event, avec leur rôle et leur statut (écran 04c : 
   "participants": [
     {
       "_id": "...",
-      "user": { "_id": "665f...", "firstname": "Bob", "lastname": "Martin", "avatar": { "url": "https://..." } },
+      "user": {
+        "_id": "665f...",
+        "firstname": "Bob",
+        "lastname": "Martin",
+        "avatar": { "url": "https://..." }
+      },
       "role": "guest",
       "status": "invited"
     }
@@ -509,11 +570,11 @@ L'e-mail, le mot de passe et le token ne sont jamais renvoyés.
 
 **Erreurs**
 
-| Code | Body | Cas |
-|---|---|---|
-| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
-| 403 | `{ "result": false, "error": "Seuls l'organisateur et les coorganisateurs peuvent voir la liste." }` | `guest`, pas participant, ou rôle pas encore accepté |
-| 404 | `{ "result": false, "error": "Event introuvable." }` | Id d'event inconnu ou mal formé |
+| Code | Body                                                                                                      | Cas                                                  |
+| ---- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| 401  | `{ "result": false, "error": "Non connecté." }`                                                           | Header `Authorization` absent ou token invalide      |
+| 403  | `{ "result": false, "error": "Seuls l'organisateur, les admins et les éditeurs peuvent voir la liste." }` | `guest`, pas participant, ou rôle pas encore accepté |
+| 404  | `{ "result": false, "error": "Event introuvable." }`                                                      | Id d'event inconnu ou mal formé                      |
 
 ---
 
@@ -529,26 +590,35 @@ Publie un post, un sondage ou un compte à rebours dans un event. L'`author` est
 
 **Body** (JSON)
 
-| Champ | Type | Obligatoire | Description |
-|---|---|---|---|
-| `event` | ObjectId | oui | Event concerné |
-| `kind` | String | oui | `post`, `poll` ou `countdown` |
-| `post` | objet | si `kind = post` | `{ content, url, media[] }` |
-| `poll` | objet | si `kind = poll` | `{ question, options: [{ label }], multipleChoice, closesAt }` |
-| `countdownTo` | Date | si `kind = countdown` | Date cible |
+| Champ         | Type     | Obligatoire           | Description                                                    |
+| ------------- | -------- | --------------------- | -------------------------------------------------------------- |
+| `event`       | ObjectId | oui                   | Event concerné                                                 |
+| `kind`        | String   | oui                   | `post`, `poll` ou `countdown`                                  |
+| `post`        | objet    | si `kind = post`      | `{ content, url, media[] }`                                    |
+| `poll`        | objet    | si `kind = poll`      | `{ question, options: [{ label }], multipleChoice, closesAt }` |
+| `countdownTo` | Date     | si `kind = countdown` | Date cible                                                     |
 
 **Réponse 200**
 
 ```json
-{ "result": true, "publication": { "_id": "...", "event": "...", "author": "...", "kind": "post", "post": { "content": "..." } } }
+{
+  "result": true,
+  "publication": {
+    "_id": "...",
+    "event": "...",
+    "author": "...",
+    "kind": "post",
+    "post": { "content": "..." }
+  }
+}
 ```
 
 **Erreurs**
 
-| Code | Cas |
-|---|---|
-| 400 | `kind` invalide ou document refusé par le modèle |
-| 401 | Non connecté |
+| Code | Cas                                              |
+| ---- | ------------------------------------------------ |
+| 400  | `kind` invalide ou document refusé par le modèle |
+| 401  | Non connecté                                     |
 
 ---
 
@@ -560,10 +630,10 @@ Envoie un fichier sur Cloudinary et renvoie l'objet Media à enregistrer dans un
 
 **Body** (`multipart/form-data`)
 
-| Champ | Type | Obligatoire | Description |
-|---|---|---|---|
-| `file` | fichier | oui | Image ou vidéo |
-| `folder` | texte | non | Sous-dossier Cloudinary, ex. `avatars` → `myevent/avatars` |
+| Champ    | Type    | Obligatoire | Description                                                |
+| -------- | ------- | ----------- | ---------------------------------------------------------- |
+| `file`   | fichier | oui         | Image ou vidéo                                             |
+| `folder` | texte   | non         | Sous-dossier Cloudinary, ex. `avatars` → `myevent/avatars` |
 
 Les images sont redimensionnées à 1600 px de large maximum et compressées automatiquement.
 
@@ -584,11 +654,11 @@ Les images sont redimensionnées à 1600 px de large maximum et compressées aut
 
 **Erreurs**
 
-| Code | Body | Cas |
-|---|---|---|
-| 400 | `{ "result": false, "error": "Aucun fichier reçu" }` | Pas de champ `file` |
-| 400 | `{ "result": false, "error": "Seules les images et vidéos sont acceptées" }` | Mauvais type de fichier |
-| 500 | `{ "result": false, "error": "..." }` | Échec de l'envoi à Cloudinary |
+| Code | Body                                                                         | Cas                           |
+| ---- | ---------------------------------------------------------------------------- | ----------------------------- |
+| 400  | `{ "result": false, "error": "Aucun fichier reçu" }`                         | Pas de champ `file`           |
+| 400  | `{ "result": false, "error": "Seules les images et vidéos sont acceptées" }` | Mauvais type de fichier       |
+| 500  | `{ "result": false, "error": "..." }`                                        | Échec de l'envoi à Cloudinary |
 
 ---
 
@@ -605,9 +675,9 @@ Description en une phrase.
 
 **Body** (JSON)
 
-| Champ | Type | Obligatoire | Description |
-|---|---|---|---|
-| `event` | ObjectId | oui | Event concerné |
+| Champ   | Type     | Obligatoire | Description    |
+| ------- | -------- | ----------- | -------------- |
+| `event` | ObjectId | oui         | Event concerné |
 
 **Réponse 200**
 
@@ -617,7 +687,23 @@ Description en une phrase.
 
 **Erreurs**
 
-| Code | Body | Cas |
-|---|---|---|
-| 400 | `{ "result": false, "error": "..." }` | ... |
+| Code | Body                                  | Cas |
+| ---- | ------------------------------------- | --- |
+| 400  | `{ "result": false, "error": "..." }` | ... |
 ````
+
+### Coorganisateurs
+
+Rôles : l'`organiser` fait tout ; un coorganisateur (`coorganisateur`) fait tout sauf supprimer l'event, ajouter ou retirer un autre coorganisateur, ou toucher à l'organisateur. Il peut se retirer lui-même (il redevient `guest`).
+
+Rôles possibles dans `participants.role` : `organiser`, `coorganiser`, `guest` (l'ancien rôle `editor` est supprimé : éditeur = invité ; `admin` est renommé `coorganiser`).
+
+**POST /events/:eventId/coorganisers** (organisateur) — body `{ "userIds": ["..."] }`. Chaque user reçoit une notification `coorganiserRequest` ; sa ligne `participants` passe à `coorganiserRequest: true` (créée en `guest` / `invited` s'il n'était pas invité). Réponse : `{ result, requested, alreadyCoorganisers, alreadyRequested }`. Erreurs : 400 (userIds vide), 401, 403 (pas organisateur), 404.
+
+**DELETE /events/:eventId/coorganisers/:userId** — l'organisateur retire un coorganisateur (→ `guest`) ou annule une demande (si l'invitation n'était pas acceptée, elle est supprimée) ; un coorganisateur peut seulement se retirer lui-même. Erreurs : 400 (pas coorganisateur), 401, 403, 404.
+
+**PUT /events/:eventId/coorganiser-request** (la personne qui a reçu la demande) — body `{ "choice": "both" | "guest" | "decline" }` : invité + coorganisateur, invité seulement, ou refuser les deux (si l'invitation n'était pas acceptée, la participation est supprimée ; sinon on reste invité). Réponse : `{ result, role, status }`. Erreurs : 400 (choix invalide), 401, 404 (pas de demande en attente).
+
+**GET /notifications** — une notification `coorganiserRequest` contient aussi `requestPending` (la demande attend une réponse) et `participantRole` (rôle actuel, `null` si plus dans l'event).
+
+**GET /events/:eventId/participants** — chaque ligne contient aussi `coorganiserRequest`.
