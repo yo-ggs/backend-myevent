@@ -36,10 +36,11 @@ URL de base en local : `http://localhost:3000`
 | PUT | `/users/me/password` | Changer son mot de passe (vérifie l'ancien) | Oui | ✅ |
 | PUT | `/users/me/email` | Demander à changer son adresse email (lien envoyé à la nouvelle adresse) | Oui | ✅ |
 | GET | `/users/confirm-email/:token` | Valider la nouvelle adresse email (lien reçu par e-mail) | Non | ✅ |
+| DELETE | `/users/me` | Supprimer son compte et tout son contenu (demande le mot de passe) | Oui | ✅ |
 | POST | `/events` | Créer un event | Oui | ✅ |
 | POST | `/events/:eventId/join` | Rejoindre un event public | Oui | 🔴 à coder (test prêt) |
 | POST | `/events/:eventId/invite` | Inviter des users (lignes participants + notifications) | Oui | ✅ |
-| GET | `/events/:eventId/participants` | Liste des participants d'un event (organiser, admin, editor) | Oui | ✅ |
+| GET | `/events/:eventId/participants` | Liste des participants d'un event (organiser, coorganiser) | Oui | ✅ |
 | POST | `/publications` | Publier dans un event | Oui | 🔴 à coder (test prêt) |
 | POST | `/api/upload` | Envoyer une image ou une vidéo sur Cloudinary | Non | ✅ |
 
@@ -138,7 +139,7 @@ Renvoie les infos du user connecté. Utilisée par l'écran « Validation e-mail
 Utilisée aussi par l'écran Profil pour ses deux compteurs (`stats`), calculés dans la collection `participants` :
 
 - `created` : events où le user est `organiser` ;
-- `participations` : events où il a le statut `accepted`, **sans ceux qu'il a créés**. À la création d'un event, l'organisateur est enregistré en `accepted` : sans ce filtre, ses events seraient comptés deux fois. Les co-organisateurs (`admin`, `editor`) sont bien comptés.
+- `participations` : events où il a le statut `accepted`, **sans ceux qu'il a créés**. À la création d'un event, l'organisateur est enregistré en `accepted` : sans ce filtre, ses events seraient comptés deux fois. Les coorganisateurs (`coorganiser`) sont bien comptés.
 
 **Protégée** : oui (`Authorization: Bearer <token>`)
 
@@ -293,6 +294,39 @@ Lien reçu à la nouvelle adresse. Si le token existe et n'a pas expiré, et que
 | 400 | « Lien invalide ou expiré » | Token inconnu, déjà utilisé, remplacé par une demande plus récente, ou plus de 24 h |
 | 409 | « Adresse déjà utilisée » | Un autre compte a pris cette adresse depuis la demande |
 
+### DELETE /users/me
+
+Supprime le compte du user connecté (modale « Supprimer mon compte » de l'écran Profil). **Action irréversible**, protégée par le mot de passe actuel. Sont supprimés :
+
+| Quoi | Détail |
+|---|---|
+| Le compte | Le document `users`. Son token ne marche plus, et on ne peut plus se connecter avec cette adresse |
+| Sa photo | Son avatar sur Cloudinary |
+| Les events qu'il organise | Avec tout leur contenu, comme `DELETE /events/:id` : participants, publications, messages, notifications, couverture et photos des posts sur Cloudinary. Les invités perdent donc l'event |
+| Ses traces dans les events des autres | Ses participations, ses publications (et leurs photos Cloudinary), ses messages, ses notifications reçues et envoyées, ses likes, ses commentaires et ses votes aux sondages |
+
+Les images Cloudinary sont supprimées en dernier, avec `Promise.allSettled` : si Cloudinary ne répond pas, le compte est quand même supprimé (l'erreur est seulement affichée dans la console du serveur).
+
+Pas encore géré : les likes de commentaires, `readBy` des messages et `invitedBy` des participants peuvent garder l'id du compte supprimé. Ces champs ne sont pas affichés avec le nom du user.
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Body** (JSON) : `password` (mot de passe actuel, obligatoire)
+
+**Réponse 200**
+
+```json
+{ "result": true }
+```
+
+**Erreurs**
+
+| Code | Body | Cas |
+|---|---|---|
+| 400 | `{ "result": false, "error": "Mot de passe obligatoire." }` | Pas de mot de passe |
+| 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
+| 403 | `{ "result": false, "error": "Mot de passe incorrect." }` | Mauvais mot de passe : rien n'est supprimé |
+
 ### GET /users/search
 
 Cherche des users par prénom ou nom (écran 04c « Inviter »). Dès la 1ʳᵉ lettre, chaque mot tapé doit être le **début** du prénom ou du nom (« bob ma » trouve Bob Martin, « pierre » trouve Jean-Pierre). Les accents et la casse sont ignorés. Le user connecté n'apparaît jamais. Résultats triés par prénom puis nom, **10 au maximum**.
@@ -422,7 +456,7 @@ L'utilisateur connecté rejoint un event public : une entrée `participants` est
 
 ### POST /events/:eventId/invite
 
-Invite des users à un event (écran 04c). Pour chaque nouvel invité, une ligne `participants` est créée avec `role: "guest"`, `status: "invited"` et `invitedBy` (l'utilisateur connecté), ainsi qu'une notification `invitation`. Seuls l'`organiser`, les `admin` et les `editor` de l'event peuvent inviter, et seulement si leur ligne `participants` est en `status: "accepted"` (un éditeur qui n'a pas encore accepté son rôle ne peut rien faire).
+Invite des users à un event (écran 04c). Pour chaque nouvel invité, une ligne `participants` est créée avec `role: "guest"`, `status: "invited"` et `invitedBy` (l'utilisateur connecté), ainsi qu'une notification `invitation`. Seuls l'`organiser` et les `coorganiser` de l'event peuvent inviter, et seulement si leur ligne `participants` est en `status: "accepted"` (un coorganisateur qui n'a pas encore accepté son invitation ne peut rien faire).
 
 Les ids en double, l'inviteur lui-même et les users introuvables sont ignorés. Les users qui ont déjà une ligne `participants` pour cet event (quel que soit leur `status`) ne sont pas réinvités : ils sont renvoyés dans `alreadyParticipants`.
 
@@ -446,12 +480,12 @@ Les ids en double, l'inviteur lui-même et les users introuvables sont ignorés.
 |---|---|---|
 | 400 | `{ "result": false, "error": "userIds doit être un tableau d'ids non vide." }` | `userIds` absent, vide ou pas un tableau |
 | 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
-| 403 | `{ "result": false, "error": "Seuls l'organisateur, les admins et les éditeurs peuvent inviter." }` | Connecté, mais `guest`, pas participant de l'event, ou rôle pas encore accepté |
+| 403 | `{ "result": false, "error": "Seuls l'organisateur et les coorganisateurs peuvent inviter." }` | Connecté, mais `guest`, pas participant de l'event, ou rôle pas encore accepté |
 | 404 | `{ "result": false, "error": "Event introuvable." }` | Id d'event inconnu ou mal formé |
 
 ### GET /events/:eventId/participants
 
-Liste les participants d'un event, avec leur rôle et leur statut (écran 04c : afficher « Invité » pour les personnes déjà invitées). Réservée à l'`organiser`, aux `admin` et aux `editor` de l'event, dont la ligne `participants` est en `status: "accepted"`.
+Liste les participants d'un event, avec leur rôle et leur statut (écran 04c : afficher « Invité » pour les personnes déjà invitées). Réservée à l'`organiser` et aux `coorganiser` de l'event, dont la ligne `participants` est en `status: "accepted"`.
 
 **Protégée** : oui (`Authorization: Bearer <token>`)
 
@@ -478,7 +512,7 @@ L'e-mail, le mot de passe et le token ne sont jamais renvoyés.
 | Code | Body | Cas |
 |---|---|---|
 | 401 | `{ "result": false, "error": "Non connecté." }` | Header `Authorization` absent ou token invalide |
-| 403 | `{ "result": false, "error": "Seuls l'organisateur, les admins et les éditeurs peuvent voir la liste." }` | `guest`, pas participant, ou rôle pas encore accepté |
+| 403 | `{ "result": false, "error": "Seuls l'organisateur et les coorganisateurs peuvent voir la liste." }` | `guest`, pas participant, ou rôle pas encore accepté |
 | 404 | `{ "result": false, "error": "Event introuvable." }` | Id d'event inconnu ou mal formé |
 
 ---

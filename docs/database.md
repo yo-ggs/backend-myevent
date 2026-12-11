@@ -39,7 +39,7 @@ MongoDB Atlas, manipulée avec Mongoose. Le schéma de référence (avec les rel
 | `events.type` | `anniv`, `mariage`, `apero`, `concert`, `autre` |
 | `events.format` | `inPerson`, `virtual` |
 | `events.visibility` | `public`, `private` |
-| `participants.role` | `organiser`, `admin`, `editor`, `guest` |
+| `participants.role` | `organiser` (un seul par event, le même que `events.organiser`), `coorganiser`, `guest`. Les anciens rôles `admin` et `editor` ont été remplacés par `coorganiser` |
 | `participants.status` | `invited`, `accepted`, `declined` |
 | `publications.kind` | `post`, `poll`, `countdown` |
 | `notifications.type` | `invitation`, `joined`, `reminder`, `message` |

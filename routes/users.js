@@ -4,6 +4,10 @@ const uid2 = require('uid2');
 const uniqid = require('uniqid');
 const fs = require('fs');
 const Participant = require('../models/participants');
+const Event = require('../models/events');
+const Publication = require('../models/publications');
+const Message = require('../models/messages');
+const Notification = require('../models/notifications');
 const htmlPage = require('../modules/htmlPage');
 
 const User = require('../models/users');
@@ -427,6 +431,81 @@ router.get('/confirm-email/:token', async (req, res) => {
       'Ton adresse e-mail a été mise à jour. Tu peux retourner dans l’application MyEvent.',
     ),
   );
+});
+
+/* Supprimer son compte (écran Profil) : demande le mot de passe.
+   Supprime aussi les events qu'il organise, et toutes ses traces dans les autres events. */
+router.delete('/me', async (req, res) => {
+  const user = await getUserFromHeaders(req.headers);
+  if (!user) {
+    return res.status(401).json({ result: false, error: 'Non connecté.' });
+  }
+
+  const password = req.body?.password;
+  if (!password) {
+    return res.status(400).json({ result: false, error: 'Mot de passe obligatoire.' });
+  }
+
+  // getUserFromHeaders ne renvoie pas le mot de passe : on relit le user avec son hash
+  const userWithPassword = await User.findById(user._id);
+  if (!bcrypt.compareSync(password, userWithPassword.password)) {
+    return res.status(403).json({ result: false, error: 'Mot de passe incorrect.' });
+  }
+
+  // 1. Les events qu'il organise : ils sont supprimés avec tout leur contenu (comme DELETE /events/:id)
+  const events = await Event.find({ organiser: user._id });
+  const eventIds = events.map((event) => event._id);
+
+  // Ce qu'on supprime : tout ce qui est dans ses events, ou ce qu'il a écrit ailleurs
+  const inHisEvents = { event: { $in: eventIds } };
+
+  // 2. Images à supprimer sur Cloudinary : sa photo, les couvertures de ses events, les photos des posts supprimés
+  const publications = await Publication.find({
+    $or: [inHisEvents, { author: user._id }],
+  }).select('post.media');
+  const images = [
+    ...(user.avatar?.publicId ? [user.avatar] : []),
+    ...events.filter((event) => event.coverImage?.publicId).map((event) => event.coverImage),
+    ...publications.flatMap((publication) => publication.post?.media ?? []),
+  ];
+
+  // 3. Suppressions en base
+  await Promise.all([
+    Participant.deleteMany({ $or: [inHisEvents, { user: user._id }] }),
+    Publication.deleteMany({ $or: [inHisEvents, { author: user._id }] }),
+    Message.deleteMany({ $or: [inHisEvents, { sender: user._id }] }),
+    Notification.deleteMany({
+      $or: [inHisEvents, { recipient: user._id }, { sender: user._id }],
+    }),
+  ]);
+  await Event.deleteMany({ _id: { $in: eventIds } });
+
+  // 4. Dans les publications des autres : on retire ses likes, ses commentaires et ses votes
+  await Publication.updateMany(
+    { kind: 'post' },
+    { $pull: { 'post.likes': user._id, 'post.comments': { author: user._id } } },
+  );
+  await Publication.updateMany(
+    { kind: 'poll' },
+    { $pull: { 'poll.options.$[].votes': user._id } }, // $[] : dans chaque option du sondage
+  );
+
+  // 5. Le compte lui-même
+  await User.deleteOne({ _id: user._id });
+
+  // 6. Cloudinary : allSettled, un échec d'image ne bloque pas la suppression du compte
+  const results = await Promise.allSettled(
+    images.map((media) =>
+      media.resourceType === 'video'
+        ? cloudinary.uploader.destroy(media.publicId, { resource_type: 'video' })
+        : cloudinary.uploader.destroy(media.publicId),
+    ),
+  );
+  results
+    .filter((result) => result.status === 'rejected')
+    .forEach((result) => console.error('Erreur suppression Cloudinary', result.reason?.message));
+
+  return res.json({ result: true });
 });
 
 // Variantes de chaque lettre : « e » trouve aussi é, è, ê, ë

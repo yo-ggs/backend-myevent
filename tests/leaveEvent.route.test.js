@@ -52,9 +52,9 @@ describe('DELETE /events/:id/participation', () => {
     },
   );
 
-  it('un admin ou un editor peut aussi quitter l’event', async () => {
+  it('un coorganisateur peut aussi quitter l’event', async () => {
     const { event } = await setup();
-    const { user, auth } = await addParticipant(event, 'token-admin', 'admin');
+    const { user, auth } = await addParticipant(event, 'token-coorga', 'coorganiser');
 
     expect((await leave(event, auth)).statusCode).toBe(200);
     expect(await Participant.findOne({ event: event._id, user: user._id })).toBeNull();

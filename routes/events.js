@@ -209,7 +209,7 @@ router.post('/', async (req, res) => {
 });
 
 // Rôles qui ont le droit d'inviter (et de modifier l'event)
-const ROLES_QUI_GERENT = ['organiser', 'admin', 'editor'];
+const ROLES_QUI_GERENT = ['organiser', 'coorganiser'];
 
 /* Inviter des users : crée leurs lignes participants (status = invited) et leur envoie une notification.
    Le routeur est monté sur /events dans app.js : ce chemin donne donc POST /events/:id/invite */
@@ -229,7 +229,7 @@ router.post('/:id/invite', async (req, res) => {
     }
 
     // 3. L'inviteur a-t-il le droit ? On cherche SA ligne dans participants pour cet event.
-    // status "accepted" : un éditeur ou un admin doit d'abord avoir accepté son rôle avant de pouvoir agir
+    // status "accepted" : un coorganisateur doit d'abord avoir accepté son rôle avant de pouvoir agir
     const inviterParticipation = await Participant.findOne({
       event: event._id,
       user: inviter._id,
@@ -238,7 +238,7 @@ router.post('/:id/invite', async (req, res) => {
     if (!inviterParticipation || !ROLES_QUI_GERENT.includes(inviterParticipation.role)) {
       return res.status(403).json({
         result: false,
-        error: "Seuls l'organisateur, les admins et les éditeurs peuvent inviter.",
+        error: "Seuls l'organisateur et les coorganisateurs peuvent inviter.",
       });
     }
 
@@ -311,7 +311,7 @@ router.get('/:id/participants', async (req, res) => {
     }
 
     // Qui peut voir la liste (écran « Les invités » et écran Inviter) :
-    // - organiser, admin, editor (rôle accepté) : toujours
+    // - organiser, coorganiser (rôle accepté) : toujours
     // - les autres participants, quel que soit leur statut : seulement si l'organisateur l'a laissée visible
     const me = await Participant.findOne({ event: event._id, user: user._id });
     const isManager = me?.status === 'accepted' && ROLES_QUI_GERENT.includes(me.role);
@@ -333,13 +333,13 @@ router.get('/:id/participants', async (req, res) => {
 });
 
 /* Changer le rôle d'un participant (écran 04a « Ajout de coorganisateur »).
-   - l'organisateur change tous les rôles, et peut transmettre son rôle à un coorganisateur (admin) :
+   - l'organisateur change tous les rôles, et peut transmettre son rôle à un coorganisateur :
      ce coorganisateur devient organisateur, et l'ancien organisateur devient coorganisateur
-   - un coorganisateur (admin) change les rôles des éditeurs et des invités,
+   - un coorganisateur change les rôles des invités,
      jamais celui de l'organisateur ni celui d'un autre coorganisateur
-   - un éditeur ou un invité ne peut rien changer
+   - un invité ne peut rien changer
    - personne ne change son propre rôle (l'organisateur transmet le sien) */
-const ROLES_ATTRIBUABLES = ['admin', 'editor', 'guest'];
+const ROLES_ATTRIBUABLES = ['coorganiser', 'guest'];
 
 router.put('/:id/participants/:userId/role', async (req, res) => {
   try {
@@ -364,7 +364,7 @@ router.put('/:id/participants/:userId/role', async (req, res) => {
 
     // 4. Le user connecté a-t-il le droit ? Organisateur ou coorganisateur, rôle accepté
     const me = await Participant.findOne({ event: event._id, user: user._id, status: 'accepted' });
-    if (!me || !['organiser', 'admin'].includes(me.role)) {
+    if (!me || !['organiser', 'coorganiser'].includes(me.role)) {
       return res.status(403).json({
         result: false,
         error: "Seuls l'organisateur et les coorganisateurs peuvent changer les rôles.",
@@ -396,7 +396,7 @@ router.put('/:id/participants/:userId/role', async (req, res) => {
         .status(403)
         .json({ result: false, error: "Impossible de retirer son rôle à l'organisateur." });
     }
-    if (me.role === 'admin' && target.role === 'admin') {
+    if (me.role === 'coorganiser' && target.role === 'coorganiser') {
       return res.status(403).json({
         result: false,
         error: 'Un coorganisateur ne peut pas modifier un autre coorganisateur.',
@@ -410,14 +410,14 @@ router.put('/:id/participants/:userId/role', async (req, res) => {
           .status(403)
           .json({ result: false, error: "Seul l'organisateur peut transmettre son rôle." });
       }
-      if (target.role !== 'admin') {
+      if (target.role !== 'coorganiser') {
         return res.status(400).json({
           result: false,
           error: "Le rôle d'organisateur se transmet à un coorganisateur.",
         });
       }
       target.role = 'organiser';
-      me.role = 'admin';
+      me.role = 'coorganiser';
       await target.save();
       await me.save();
       // Le nouvel organisateur devient aussi l'organisateur de l'event (il pourra le supprimer)
@@ -429,7 +429,7 @@ router.put('/:id/participants/:userId/role', async (req, res) => {
       });
     }
 
-    // 8. Changement simple : admin, editor ou guest
+    // 8. Changement simple : coorganiser ou guest
     target.role = role;
     await target.save();
     return res.json({ result: true, participant: { user: target.user, role: target.role } });
@@ -681,7 +681,7 @@ const VISIBILITIES = ['public', 'private'];
 /* Modifier un event : PUT /events/:id (écran 04b « Personnaliser mon event »)
    Champs modifiables : title, date, type, description, visibility, address (en personne) ou onlineUrl (en ligne),
    et la couverture (fichier "coverImage"). Seuls les champs envoyés sont modifiés.
-   Réservé à l'organisateur, aux admins et aux éditeurs (invitation acceptée). */
+   Réservé à l'organisateur et aux coorganisateurs (invitation acceptée). */
 router.put('/:id', async (req, res) => {
   try {
     // 1. Qui modifie ?
@@ -709,7 +709,7 @@ router.put('/:id', async (req, res) => {
     if (!MANAGER_ROLES.includes(participation?.role)) {
       return res.status(403).json({
         result: false,
-        error: "Seuls l'organisateur, les admins et les éditeurs peuvent modifier l'événement.",
+        error: "Seuls l'organisateur et les coorganisateurs peuvent modifier l'événement.",
       });
     }
 

@@ -1,5 +1,5 @@
 // Publications d'un event (écran 5a) :
-//   POST   /events/:id/publications   publier un post (organiser, admin, editor)
+//   POST   /events/:id/publications   publier un post (organiser, coorganiser)
 //   GET    /events/:id/publications   fil de l'event, du plus récent au plus ancien
 //   DELETE /publications/:id          supprimer une publication et ses images Cloudinary
 //   PUT    /publications/:id/pin      épingler / désépingler un post (un seul par event)
@@ -34,11 +34,11 @@ router.post('/events/:id/publications', async (req, res) => {
       return res.status(access.error.status).json({ result: false, error: access.error.message });
     }
 
-    // 3. Seuls l'organisateur, les admins et les éditeurs (invitation acceptée) publient
+    // 3. Seuls l'organisateur, les coorganisateurs (invitation acceptée) publient
     if (!MANAGER_ROLES.includes(access.myRole)) {
       return res.status(403).json({
         result: false,
-        error: "Seuls l'organisateur, les admins et les éditeurs peuvent publier.",
+        error: "Seuls l'organisateur et les coorganisateurs peuvent publier.",
       });
     }
 
@@ -194,7 +194,7 @@ router.delete('/publications/:id', async (req, res) => {
 });
 
 /* Épingler / désépingler un post : PUT /publications/:id/pin  (body : { pinned: true | false })
-   Réservé à l'organisateur, aux admins et aux éditeurs de l'event (invitation acceptée).
+   Réservé à l'organisateur, aux coorganisateurs de l'event (invitation acceptée).
    Un seul post épinglé par event : en épingler un désépingle les autres. */
 router.put('/publications/:id/pin', async (req, res) => {
   try {
@@ -218,7 +218,7 @@ router.put('/publications/:id/pin', async (req, res) => {
     if (!MANAGER_ROLES.includes(participation?.role)) {
       return res.status(403).json({
         result: false,
-        error: "Seuls l'organisateur, les admins et les éditeurs peuvent épingler.",
+        error: "Seuls l'organisateur et les coorganisateurs peuvent épingler.",
       });
     }
 

@@ -253,7 +253,7 @@ describe('GET /users/me', () => {
       { event: eventId(), user: user._id, role: 'organiser', status: 'accepted' }, // créé
       { event: eventId(), user: user._id, role: 'organiser', status: 'accepted' }, // créé
       { event: eventId(), user: user._id, role: 'guest', status: 'accepted' }, // participation
-      { event: eventId(), user: user._id, role: 'editor', status: 'accepted' }, // participation (co-organisateur)
+      { event: eventId(), user: user._id, role: 'coorganiser', status: 'accepted' }, // participation (co-organisateur)
       { event: eventId(), user: user._id, role: 'guest', status: 'invited' }, // pas encore accepté
       { event: eventId(), user: user._id, role: 'guest', status: 'declined' }, // refusé
     ]);

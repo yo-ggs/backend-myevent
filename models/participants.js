@@ -6,7 +6,7 @@ const participantSchema = mongoose.Schema(
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'users', required: true },
     role: {
       type: String,
-      enum: ['organiser', 'admin', 'editor', 'guest'],
+      enum: ['organiser', 'coorganiser', 'guest'],
       default: 'guest',
     },
     invitedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'users' },
