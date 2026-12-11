@@ -52,6 +52,7 @@ C'est le **strict minimum** du projet : les routes principales, avec pour chacun
 | `tests/events.route.test.js` | `POST /events`, `POST /events/:eventId/join`, `POST /events/:eventId/invite` | event créé (201) + créateur organisateur + coordonnées (géocodage simulé avec `jest.spyOn(global, "fetch")`) · sans adresse (400) · non connecté (401) — rejoindre un event · rejoindre deux fois (409) — invite : lignes « invited » + notifications · un coorganisateur peut inviter · guest, non-participant ou coorganisateur pas encore accepté refusé (403) · pas de doublon · liste vide (400) · event inconnu (404) · non connecté (401) | ✅ create · 🔴 join à coder · ✅ invite |
 | `tests/publications.route.test.js` | `POST /publications` | post publié · `kind` invalide (400) | 🔴 route à coder |
 | `tests/upload.route.test.js` | `POST /api/upload` | image envoyée (Cloudinary simulé avec `jest.mock`) · pas de fichier (400) | ✅ |
+| `tests/htmlPage.module.test.js` | — (module `modules/htmlPage.js`, page HTML ouverte depuis un e-mail) | logo myEvent en SVG (cornet rose, carré prune, `aria-label`) placé avant le titre · titre et message affichés | ✅ |
 
 Pour travailler sur une seule route : `yarn test tests/users` (ou `events`, `publications`). Pour users, gardez le préfixe `tests/` : Jest compare le mot au chemin complet du fichier, et « users » apparaît déjà dans `/Users/...` sur macOS, ce qui lancerait tous les tests.
 
