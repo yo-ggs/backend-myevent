@@ -2,12 +2,7 @@
 // « Quitter l'événement » (ou « Refuser » une invitation) = ne plus faire partie de l'event du tout :
 // la ligne participants est supprimée, l'event privé n'est plus visible.
 const request = require('supertest');
-const {
-  assertTestDatabase,
-  clearDatabase,
-  closeDatabase,
-  createLoggedUser,
-} = require('./setup/db');
+const { assertTestDatabase, clearDatabase, closeDatabase, createLoggedUser } = require('./setup/db');
 
 assertTestDatabase();
 const app = require('../app');
@@ -29,12 +24,7 @@ async function setup() {
     visibility: 'private',
     organiser: organiser._id,
   });
-  await Participant.create({
-    event: event._id,
-    user: organiser._id,
-    role: 'organiser',
-    status: 'accepted',
-  });
+  await Participant.create({ event: event._id, user: organiser._id, role: 'organiser', status: 'accepted' });
   return { event, organiser, organiserAuth };
 }
 
@@ -62,9 +52,9 @@ describe('DELETE /events/:id/participation', () => {
     },
   );
 
-  it('un admin ou un editor peut aussi quitter l’event', async () => {
+  it('un coorganisateur peut aussi quitter l’event', async () => {
     const { event } = await setup();
-    const { user, auth } = await addParticipant(event, 'token-admin', 'coorganiser');
+    const { user, auth } = await addParticipant(event, 'token-coorga', 'coorganiser');
 
     expect((await leave(event, auth)).statusCode).toBe(200);
     expect(await Participant.findOne({ event: event._id, user: user._id })).toBeNull();
@@ -90,18 +80,13 @@ describe('DELETE /events/:id/participation', () => {
     expect(await Participant.countDocuments({ event: event._id })).toBe(2); // organisateur + token-b
   });
 
-  it('non connecté → 401, pas participant → 404, event inconnu ou id invalide → 404', async () => {
+  it("non connecté → 401, pas participant → 404, event inconnu ou id invalide → 404", async () => {
     const { event } = await setup();
     const { auth } = await createLoggedUser('token-inconnu');
 
     expect((await request(app).delete(`/events/${event._id}/participation`)).statusCode).toBe(401);
     expect((await leave(event, auth)).statusCode).toBe(404);
-    expect(
-      (await request(app).delete('/events/64b000000000000000000000/participation').set(auth))
-        .statusCode,
-    ).toBe(404);
-    expect(
-      (await request(app).delete('/events/pas-un-id/participation').set(auth)).statusCode,
-    ).toBe(404);
+    expect((await request(app).delete('/events/64b000000000000000000000/participation').set(auth)).statusCode).toBe(404);
+    expect((await request(app).delete('/events/pas-un-id/participation').set(auth)).statusCode).toBe(404);
   });
 });

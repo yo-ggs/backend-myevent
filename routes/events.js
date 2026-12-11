@@ -229,7 +229,7 @@ router.post('/:id/invite', async (req, res) => {
     }
 
     // 3. L'inviteur a-t-il le droit ? On cherche SA ligne dans participants pour cet event.
-    // status "accepted" : un éditeur ou un admin doit d'abord avoir accepté son rôle avant de pouvoir agir
+    // status "accepted" : un coorganisateur doit d'abord avoir accepté son rôle avant de pouvoir agir
     const inviterParticipation = await Participant.findOne({
       event: event._id,
       user: inviter._id,
@@ -238,7 +238,7 @@ router.post('/:id/invite', async (req, res) => {
     if (!inviterParticipation || !ROLES_QUI_GERENT.includes(inviterParticipation.role)) {
       return res.status(403).json({
         result: false,
-        error: "Seuls l'organisateur, les admins et les éditeurs peuvent inviter.",
+        error: "Seuls l'organisateur et les coorganisateurs peuvent inviter.",
       });
     }
 
@@ -311,7 +311,7 @@ router.get('/:id/participants', async (req, res) => {
     }
 
     // Qui peut voir la liste (écran « Les invités » et écran Inviter) :
-    // - organiser, admin, editor (rôle accepté) : toujours
+    // - organiser, coorganiser (rôle accepté) : toujours
     // - les autres participants, quel que soit leur statut : seulement si l'organisateur l'a laissée visible
     const me = await Participant.findOne({ event: event._id, user: user._id });
     const isManager = me?.status === 'accepted' && ROLES_QUI_GERENT.includes(me.role);
@@ -750,6 +750,47 @@ router.get('/me', async (req, res) => {
   return res.json({ result: true, events });
 });
 
+// Lister les événements visibles dans Explorer, avec un filtre facultatif par titre.
+router.get('/explore', async (req, res) => {
+  try {
+    const { q } = req.query;
+    if (q !== undefined && (typeof q !== 'string' || q.length > 100)) {
+      return res.status(400).json({
+        result: false,
+        error: 'La recherche doit être un texte de 100 caractères maximum.',
+      });
+    }
+
+    const user = await getUserFromHeaders(req.headers);
+    const visibleEvents = [{ visibility: 'public' }];
+
+    if (user) {
+      const invitedEventIds = await Participant.distinct('event', {
+        user: user._id,
+        status: { $in: ['invited', 'accepted'] },
+      });
+      visibleEvents.push({ visibility: 'private', _id: { $in: invitedEventIds } });
+    }
+
+    const filters = { $or: visibleEvents };
+    const search = q?.trim();
+    if (search) {
+      const escapedSearch = search.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&');
+      filters.title = { $regex: escapedSearch, $options: 'i' };
+    }
+
+    const events = await Event.find(filters)
+      .select('title type date format location visibility coverImage.url')
+      .sort({ date: 1 })
+      .lean();
+
+    return res.json({ result: true, events });
+  } catch (error) {
+    console.error('Erreur Explorer :', error.message);
+    return res.status(500).json({ result: false, error: 'Impossible de charger les événements.' });
+  }
+});
+
 /* Détail d'un event (écran 5a) : GET /events/:id
    - event public : visible par tous, même sans compte ; event privé : participants (invité ou accepté) seulement
    - renvoie l'organisateur (populate), les participants acceptés si showGuestList = true
@@ -867,7 +908,7 @@ const VISIBILITIES = ['public', 'private'];
 /* Modifier un event : PUT /events/:id (écran 04b « Personnaliser mon event »)
    Champs modifiables : title, date, type, description, visibility, address (en personne) ou onlineUrl (en ligne),
    et la couverture (fichier "coverImage"). Seuls les champs envoyés sont modifiés.
-   Réservé à l'organisateur, aux admins et aux éditeurs (invitation acceptée). */
+   Réservé à l'organisateur et aux coorganisateurs (invitation acceptée). */
 router.put('/:id', async (req, res) => {
   try {
     // 1. Qui modifie ?
@@ -895,7 +936,7 @@ router.put('/:id', async (req, res) => {
     if (!MANAGER_ROLES.includes(participation?.role)) {
       return res.status(403).json({
         result: false,
-        error: "Seuls l'organisateur, les admins et les éditeurs peuvent modifier l'événement.",
+        error: "Seuls l'organisateur et les coorganisateurs peuvent modifier l'événement.",
       });
     }
 

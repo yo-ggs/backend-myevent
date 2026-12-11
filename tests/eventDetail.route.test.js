@@ -105,13 +105,13 @@ describe('GET /events/:id', () => {
 
   it('renvoie le rôle du user connecté', async () => {
     const { event, organiserAuth } = await createEvent();
-    const { auth: adminAuth } = await addParticipant(event, 'token-admin', 'coorganiser');
+    const { auth: coorganiserAuth } = await addParticipant(event, 'token-coorga', 'coorganiser');
 
     const asOrganiser = await request(app).get(`/events/${event._id}`).set(organiserAuth);
-    const asAdmin = await request(app).get(`/events/${event._id}`).set(adminAuth);
+    const asCoorganiser = await request(app).get(`/events/${event._id}`).set(coorganiserAuth);
 
     expect(asOrganiser.body.myRole).toBe('organiser');
-    expect(asAdmin.body.myRole).toBe('coorganiser');
+    expect(asCoorganiser.body.myRole).toBe('coorganiser');
   });
 
   it('showGuestList = true : renvoie uniquement les participants acceptés, avec leur nom', async () => {

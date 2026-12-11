@@ -3,10 +3,16 @@ const bcrypt = require('bcrypt');
 const uid2 = require('uid2');
 const uniqid = require('uniqid');
 const fs = require('fs');
+const Participant = require('../models/participants');
+const Event = require('../models/events');
+const Publication = require('../models/publications');
+const Message = require('../models/messages');
+const Notification = require('../models/notifications');
+const htmlPage = require('../modules/htmlPage');
 
 const User = require('../models/users');
 const cloudinary = require('../config/cloudinary');
-const sendVerificationEmail = require('../modules/sendVerificationEmail');
+const sendEmail = require('../modules/sendEmail');
 const getUserFromHeaders = require('../modules/auth');
 
 const router = express.Router();
@@ -62,7 +68,12 @@ router.post('/signup', async (req, res) => {
   });
   await newUser.save();
   //envoie l'e-mail avec le lien de validation
-  const { error: emailError } = await sendVerificationEmail(email, verificationToken);
+  const link = `${process.env.BACKEND_URL}/users/verify/${verificationToken}`;
+  const { error: emailError } = await sendEmail(
+    email,
+    'Confirme ton adresse e-mail',
+    `<p>Clique ici pour valider ton compte : <a href="${link}">${link}</a></p>`,
+  );
   if (emailError) {
     console.error('Erreur envoi e-mail de vérification :', emailError);
   }
@@ -86,17 +97,21 @@ router.get('/verify/:token', async (req, res) => {
   const user = await User.findOne({ verificationToken: req.params.token });
   if (!user) {
     //token inconnu, ou déjà utilisé
-    return res.status(400).json({
-      result: false,
-      error: 'Lien de validation invalide ou déjà utilisé.',
-    });
+    return res
+      .status(400)
+      .send(htmlPage('Lien invalide', 'Ce lien de validation est invalide ou a déjà été utilisé.'));
   }
   //valide le compte et supprime le token pour qu'il ne serve qu'une fois
   user.isVerified = true;
   user.verificationToken = undefined;
   await user.save();
 
-  return res.json({ result: true, message: 'Adresse e-mail validée.' });
+  return res.send(
+    htmlPage(
+      'Adresse validée ✅',
+      'Ton compte est activé. Tu peux retourner dans l’application MyEvent.',
+    ),
+  );
 });
 
 /* Renvoyer l'e-mail de validation (nouveau token) */
@@ -112,7 +127,12 @@ router.post('/resend-email', async (req, res) => {
   //nouveau token : l'ancien lien ne fonctionne plus
   user.verificationToken = uid2(32);
   await user.save();
-  const { error: emailError } = await sendVerificationEmail(user.email, user.verificationToken);
+  const link = `${process.env.BACKEND_URL}/users/verify/${user.verificationToken}`;
+  const { error: emailError } = await sendEmail(
+    user.email,
+    'Confirme ton adresse e-mail',
+    `<p>Clique ici pour valider ton compte : <a href="${link}">${link}</a></p>`,
+  );
   if (emailError) {
     console.error('Erreur renvoi e-mail de vérification :', emailError);
     return res.status(500).json({ result: false, error: "L'e-mail n'a pas pu être envoyé." });
@@ -170,6 +190,17 @@ router.post('/signin', async (req, res) => {
   }
 });
 
+/* Se déconnecter : un nouveau token remplace l'ancien, qui ne marche plus */
+router.post('/signout', async (req, res) => {
+  const user = await getUserFromHeaders(req.headers);
+  if (!user) {
+    return res.status(401).json({ result: false, error: 'Non connecté.' });
+  }
+  // le nouveau token sera renvoyé à la prochaine connexion (signin)
+  await User.updateOne({ _id: user._id }, { token: uid2(32) });
+  return res.json({ result: true });
+});
+
 /* Infos du user connecté (utilisée par l'écran de validation pour savoir si isVerified est passé à true) */
 router.get('/me', async (req, res) => {
   //retrouve le user connecté grâce au header Authorization: Bearer <token>
@@ -177,6 +208,14 @@ router.get('/me', async (req, res) => {
   if (!user) {
     return res.status(401).json({ result: false, error: 'Non connecté.' });
   }
+  // Compteurs de l'écran Profil
+  const created = await Participant.countDocuments({ user: user._id, role: 'organiser' });
+  // Events acceptés, sans ceux qu'on a créés (sinon ils seraient comptés deux fois)
+  const participations = await Participant.countDocuments({
+    user: user._id,
+    status: 'accepted',
+    role: { $ne: 'organiser' },
+  });
   return res.json({
     result: true,
     user: {
@@ -187,8 +226,286 @@ router.get('/me', async (req, res) => {
       avatar: user.avatar,
       isVerified: user.isVerified,
       onboardingDone: user.onboardingDone,
+      isVerified: user.isVerified,
+      onboardingDone: user.onboardingDone,
+      // seulement si la demande n'a pas expiré
+      pendingEmail: user.emailChangeExpires > new Date() ? user.pendingEmail : undefined,
+    },
+    stats: {
+      created,
+      participations,
     },
   });
+});
+
+/* Modifier son prénom et son nom (modale « Modifier » du Profil) */
+router.put('/me', async (req, res) => {
+  const user = await getUserFromHeaders(req.headers);
+  if (!user) {
+    return res.status(401).json({ result: false, error: 'Non connecté.' });
+  }
+
+  // ?. : si le champ est absent, on obtient undefined au lieu d'une erreur
+  const firstname = req.body?.firstname?.trim();
+  const lastname = req.body?.lastname?.trim();
+  if (!firstname || !lastname) {
+    return res.status(400).json({ result: false, error: 'Prénom et nom obligatoires.' });
+  }
+
+  // on ne met à jour QUE ces deux champs (email, token… sont ignorés)
+  await User.updateOne({ _id: user._id }, { firstname, lastname });
+
+  return res.json({
+    result: true,
+    user: {
+      id: user.id,
+      firstname,
+      lastname,
+      email: user.email,
+      avatar: user.avatar,
+    },
+  });
+});
+
+/* Changer sa photo de profil (modale « Modifier » du Profil) */
+router.put('/me/avatar', async (req, res) => {
+  const user = await getUserFromHeaders(req.headers);
+  if (!user) {
+    return res.status(401).json({ result: false, error: 'Non connecté.' });
+  }
+
+  // même nom de champ qu'à l'inscription : « photo »
+  const photo = req.files?.photo;
+  if (!photo || !photo.mimetype.startsWith('image/')) {
+    return res.status(400).json({ result: false, error: 'Une image est obligatoire.' });
+  }
+
+  // envoie la nouvelle photo (même principe qu'à l'inscription)
+  const photoPath = `./tmp/${uniqid()}.jpg`;
+  await photo.mv(photoPath);
+  const image = await cloudinary.uploader.upload(photoPath);
+  fs.unlinkSync(photoPath);
+
+  const avatar = { url: image.secure_url, publicId: image.public_id };
+  await User.updateOne({ _id: user._id }, { avatar });
+
+  // l'ancienne photo n'est supprimée qu'une fois la nouvelle enregistrée
+  if (user.avatar?.publicId) {
+    await cloudinary.uploader.destroy(user.avatar.publicId);
+  }
+
+  return res.json({
+    result: true,
+    user: {
+      id: user.id,
+      firstname: user.firstname,
+      lastname: user.lastname,
+      email: user.email,
+      avatar,
+    },
+  });
+});
+
+/* Changer son mot de passe (modale « Modifier mon mot de passe » du Profil) */
+router.put('/me/password', async (req, res) => {
+  const user = await getUserFromHeaders(req.headers);
+  if (!user) {
+    return res.status(401).json({ result: false, error: 'Non connecté.' });
+  }
+
+  const { currentPassword, newPassword } = req.body ?? {};
+  if (!currentPassword || !newPassword) {
+    return res.status(400).json({
+      result: false,
+      error: 'Mot de passe actuel et nouveau mot de passe obligatoires.',
+    });
+  }
+
+  // getUserFromHeaders ne renvoie pas le mot de passe : on relit le user avec son hash
+  const userWithPassword = await User.findById(user._id);
+  if (!bcrypt.compareSync(currentPassword, userWithPassword.password)) {
+    return res.status(403).json({ result: false, error: 'Mot de passe actuel incorrect.' });
+  }
+
+  // même hash qu'à l'inscription
+  const hash = bcrypt.hashSync(newPassword, 10);
+  await User.updateOne({ _id: user._id }, { password: hash });
+
+  return res.json({ result: true });
+});
+
+/* Demander à changer son adresse email : l'adresse ne change qu'au clic sur le lien */
+router.put('/me/email', async (req, res) => {
+  const user = await getUserFromHeaders(req.headers);
+  if (!user) {
+    return res.status(401).json({ result: false, error: 'Non connecté.' });
+  }
+
+  // même format que le champ email du modèle : minuscules, sans espaces
+  const newEmail = req.body?.newEmail?.trim().toLowerCase();
+  const password = req.body?.password;
+  if (!newEmail || !password) {
+    return res.status(400).json({
+      result: false,
+      error: 'Nouvelle adresse et mot de passe obligatoires.',
+    });
+  }
+
+  // getUserFromHeaders ne renvoie pas le mot de passe : on relit le user avec son hash
+  const userWithPassword = await User.findById(user._id);
+  if (!bcrypt.compareSync(password, userWithPassword.password)) {
+    return res.status(403).json({ result: false, error: 'Mot de passe incorrect.' });
+  }
+
+  // adresse déjà utilisée (par un autre compte, ou par soi-même)
+  const existingEmail = await User.findOne({ email: newEmail });
+  if (existingEmail) {
+    return res.status(409).json({ result: false, error: 'Cet email est déjà utilisé.' });
+  }
+
+  // une nouvelle demande écrase la précédente : seul le dernier lien marche
+  const emailChangeToken = uid2(32);
+  await User.updateOne(
+    { _id: user._id },
+    {
+      pendingEmail: newEmail,
+      emailChangeToken,
+      emailChangeExpires: new Date(Date.now() + 24 * 60 * 60 * 1000), // dans 24 h
+    },
+  );
+
+  // le lien part à la NOUVELLE adresse
+  const link = `${process.env.BACKEND_URL}/users/confirm-email/${emailChangeToken}`;
+  const { error: emailError } = await sendEmail(
+    newEmail,
+    'Confirme ta nouvelle adresse e-mail',
+    `<p>Clique ici pour utiliser cette adresse sur MyEvent : <a href="${link}">${link}</a></p>
+<p>Ce lien est valable 24 h. Si tu n'as rien demandé, ignore cet e-mail.</p>`,
+  );
+  if (emailError) {
+    console.error('Erreur envoi e-mail de changement d’adresse :', emailError);
+    return res.status(500).json({ result: false, error: "L'e-mail n'a pas pu être envoyé." });
+  }
+
+  return res.json({ result: true, pendingEmail: newEmail });
+});
+
+/* Valider la nouvelle adresse email (lien reçu à la nouvelle adresse) */
+router.get('/confirm-email/:token', async (req, res) => {
+  const user = await User.findOne({ emailChangeToken: req.params.token });
+  // token inconnu, déjà utilisé, remplacé par une demande plus récente, ou expiré
+  if (!user || user.emailChangeExpires < new Date()) {
+    return res
+      .status(400)
+      .send(
+        htmlPage(
+          'Lien invalide ou expiré',
+          'Ce lien ne fonctionne plus. Refais une demande depuis ton profil dans MyEvent.',
+        ),
+      );
+  }
+
+  // l'adresse a pu être prise par un autre compte depuis la demande
+  const existingEmail = await User.findOne({ email: user.pendingEmail });
+  if (existingEmail) {
+    return res
+      .status(409)
+      .send(
+        htmlPage(
+          'Adresse déjà utilisée',
+          'Un autre compte utilise déjà cette adresse. Ton adresse actuelle reste active.',
+        ),
+      );
+  }
+
+  // remplace l'adresse et vide les 3 champs pour que le lien ne serve qu'une fois
+  user.email = user.pendingEmail;
+  user.pendingEmail = undefined;
+  user.emailChangeToken = undefined;
+  user.emailChangeExpires = undefined;
+  await user.save();
+
+  return res.send(
+    htmlPage(
+      'Adresse modifiée ✅',
+      'Ton adresse e-mail a été mise à jour. Tu peux retourner dans l’application MyEvent.',
+    ),
+  );
+});
+
+/* Supprimer son compte (écran Profil) : demande le mot de passe.
+   Supprime aussi les events qu'il organise, et toutes ses traces dans les autres events. */
+router.delete('/me', async (req, res) => {
+  const user = await getUserFromHeaders(req.headers);
+  if (!user) {
+    return res.status(401).json({ result: false, error: 'Non connecté.' });
+  }
+
+  const password = req.body?.password;
+  if (!password) {
+    return res.status(400).json({ result: false, error: 'Mot de passe obligatoire.' });
+  }
+
+  // getUserFromHeaders ne renvoie pas le mot de passe : on relit le user avec son hash
+  const userWithPassword = await User.findById(user._id);
+  if (!bcrypt.compareSync(password, userWithPassword.password)) {
+    return res.status(403).json({ result: false, error: 'Mot de passe incorrect.' });
+  }
+
+  // 1. Les events qu'il organise : ils sont supprimés avec tout leur contenu (comme DELETE /events/:id)
+  const events = await Event.find({ organiser: user._id });
+  const eventIds = events.map((event) => event._id);
+
+  // Ce qu'on supprime : tout ce qui est dans ses events, ou ce qu'il a écrit ailleurs
+  const inHisEvents = { event: { $in: eventIds } };
+
+  // 2. Images à supprimer sur Cloudinary : sa photo, les couvertures de ses events, les photos des posts supprimés
+  const publications = await Publication.find({
+    $or: [inHisEvents, { author: user._id }],
+  }).select('post.media');
+  const images = [
+    ...(user.avatar?.publicId ? [user.avatar] : []),
+    ...events.filter((event) => event.coverImage?.publicId).map((event) => event.coverImage),
+    ...publications.flatMap((publication) => publication.post?.media ?? []),
+  ];
+
+  // 3. Suppressions en base
+  await Promise.all([
+    Participant.deleteMany({ $or: [inHisEvents, { user: user._id }] }),
+    Publication.deleteMany({ $or: [inHisEvents, { author: user._id }] }),
+    Message.deleteMany({ $or: [inHisEvents, { sender: user._id }] }),
+    Notification.deleteMany({
+      $or: [inHisEvents, { recipient: user._id }, { sender: user._id }],
+    }),
+  ]);
+  await Event.deleteMany({ _id: { $in: eventIds } });
+
+  // 4. Dans les publications des autres : on retire ses likes, ses commentaires et ses votes
+  await Publication.updateMany(
+    { kind: 'post' },
+    { $pull: { 'post.likes': user._id, 'post.comments': { author: user._id } } },
+  );
+  await Publication.updateMany(
+    { kind: 'poll' },
+    { $pull: { 'poll.options.$[].votes': user._id } }, // $[] : dans chaque option du sondage
+  );
+
+  // 5. Le compte lui-même
+  await User.deleteOne({ _id: user._id });
+
+  // 6. Cloudinary : allSettled, un échec d'image ne bloque pas la suppression du compte
+  const results = await Promise.allSettled(
+    images.map((media) =>
+      media.resourceType === 'video'
+        ? cloudinary.uploader.destroy(media.publicId, { resource_type: 'video' })
+        : cloudinary.uploader.destroy(media.publicId),
+    ),
+  );
+  results
+    .filter((result) => result.status === 'rejected')
+    .forEach((result) => console.error('Erreur suppression Cloudinary', result.reason?.message));
+
+  return res.json({ result: true });
 });
 
 // Variantes de chaque lettre : « e » trouve aussi é, è, ê, ë

@@ -114,9 +114,9 @@ describe('POST /events/:id/publications (kind = post)', () => {
     expect(res.statusCode).toBe(403);
   });
 
-  it("editor qui n'a pas encore accepté son invitation → refusé (403)", async () => {
+  it("coorganiser qui n'a pas encore accepté son invitation → refusé (403)", async () => {
     const { event } = await setup();
-    const { auth } = await addParticipant(event, 'token-editor', 'coorganiser', 'invited');
+    const { auth } = await addParticipant(event, 'token-coorga', 'coorganiser', 'invited');
     const res = await publish(event, auth, { kind: 'post', post: { content: 'Coucou' } });
     expect(res.statusCode).toBe(403);
   });
@@ -239,23 +239,23 @@ describe('GET /events/:id/publications', () => {
 });
 
 describe('DELETE /publications/:id', () => {
-  // Un post avec 2 photos, publié par un admin
+  // Un post avec 2 photos, publié par un coorganisateur
   async function setupPost() {
     const base = await setup();
-    const admin = await addParticipant(base.event, 'token-admin', 'coorganiser');
+    const coorganiser = await addParticipant(base.event, 'token-coorga', 'coorganiser');
     const publication = await Publication.create({
       event: base.event._id,
-      author: admin.user._id,
+      author: coorganiser.user._id,
       kind: 'post',
       post: { content: 'Photos', media: [photo(1), photo(2)] },
     });
-    return { ...base, admin, publication };
+    return { ...base, coorganiser, publication };
   }
 
   it("l'auteur supprime sa publication et ses images Cloudinary", async () => {
-    const { admin, publication } = await setupPost();
+    const { coorganiser, publication } = await setupPost();
 
-    const res = await request(app).delete(`/publications/${publication._id}`).set(admin.auth);
+    const res = await request(app).delete(`/publications/${publication._id}`).set(coorganiser.auth);
 
     expect(res.statusCode).toBe(200);
     expect(res.body.result).toBe(true);

@@ -1,5 +1,6 @@
 // Inscription, validation de l'e-mail et connexion (contrat : docs/api.md)
 const request = require('supertest');
+const mongoose = require('mongoose');
 const bcrypt = require('bcrypt');
 const {
   assertTestDatabase,
@@ -9,7 +10,7 @@ const {
 } = require('./setup/db');
 
 // L'envoi d'e-mail est remplacé par une fausse version : aucun vrai e-mail ne part pendant les tests
-jest.mock('../modules/sendVerificationEmail', () =>
+jest.mock('../modules/sendEmail', () =>
   jest.fn().mockResolvedValue({ data: { id: 'email-test' }, error: null }),
 );
 
@@ -20,6 +21,7 @@ jest.mock('../config/cloudinary', () => ({
       secure_url: 'https://res.cloudinary.com/demo/avatar.jpg',
       public_id: 'myevent/tests/avatar',
     }),
+    destroy: jest.fn().mockResolvedValue({ result: 'ok' }),
   },
 }));
 
@@ -27,7 +29,9 @@ assertTestDatabase();
 require('../models/connection'); // la connexion est ouverte par bin/www, que les tests ne lancent pas
 const app = require('../app');
 const User = require('../models/users');
-const sendVerificationEmail = require('../modules/sendVerificationEmail');
+const Participant = require('../models/participants');
+const sendEmail = require('../modules/sendEmail');
+const cloudinary = require('../config/cloudinary');
 
 const newUser = {
   firstname: 'Alice',
@@ -39,7 +43,7 @@ const newUser = {
 beforeAll(() => User.init()); // construit l'index unique sur email
 beforeEach(async () => {
   await clearDatabase();
-  sendVerificationEmail.mockClear(); // remet à zéro le compteur d'appels entre deux tests
+  sendEmail.mockClear(); // remet à zéro le compteur d'appels entre deux tests
 });
 afterAll(closeDatabase);
 
@@ -85,12 +89,17 @@ describe('POST /users/signup', () => {
     expect(user.verificationToken).toEqual(expect.any(String));
     expect(user.verificationToken).not.toBe(user.token); // différent du token de connexion
 
-    expect(sendVerificationEmail).toHaveBeenCalledWith(newUser.email, user.verificationToken);
+    // e-mail envoyé à l'adresse du compte, avec le lien de validation dans le texte
+    expect(sendEmail).toHaveBeenCalledWith(
+      newUser.email,
+      expect.any(String),
+      expect.stringContaining(`/users/verify/${user.verificationToken}`),
+    );
     expect(JSON.stringify(res.body)).not.toContain(user.verificationToken); // jamais renvoyé au front
   });
 
   it("crée quand même le compte si l'e-mail ne part pas", async () => {
-    sendVerificationEmail.mockResolvedValueOnce({
+    sendEmail.mockResolvedValueOnce({
       data: null,
       error: { message: 'Resend indisponible' },
     });
@@ -116,6 +125,7 @@ describe('POST /users/signup', () => {
   });
 });
 
+// La route est ouverte depuis l'e-mail, dans le navigateur : elle répond par une page HTML
 describe('GET /users/verify/:token', () => {
   it('valide le compte avec le bon token et supprime le token', async () => {
     await request(app).post('/users/signup').send(newUser);
@@ -124,7 +134,8 @@ describe('GET /users/verify/:token', () => {
     const res = await request(app).get(`/users/verify/${verificationToken}`);
 
     expect(res.statusCode).toBe(200);
-    expect(res.body.result).toBe(true);
+    expect(res.headers['content-type']).toMatch(/text\/html/);
+    expect(res.text).toContain('Adresse validée');
     const user = await User.findOne({ email: newUser.email });
     expect(user.isVerified).toBe(true);
     expect(user.verificationToken).toBeUndefined();
@@ -133,7 +144,8 @@ describe('GET /users/verify/:token', () => {
   it('refuse un token inconnu (400)', async () => {
     const res = await request(app).get('/users/verify/token-inconnu');
     expect(res.statusCode).toBe(400);
-    expect(res.body.result).toBe(false);
+    expect(res.headers['content-type']).toMatch(/text\/html/);
+    expect(res.text).toContain('Lien invalide');
   });
 
   it('refuse un lien déjà utilisé (400)', async () => {
@@ -144,7 +156,7 @@ describe('GET /users/verify/:token', () => {
     const res = await request(app).get(`/users/verify/${verificationToken}`);
 
     expect(res.statusCode).toBe(400);
-    expect(res.body.result).toBe(false);
+    expect(res.text).toContain('Lien invalide');
   });
 });
 
@@ -161,7 +173,11 @@ describe('POST /users/resend-email', () => {
     const updated = await User.findById(user._id);
     expect(updated.verificationToken).toEqual(expect.any(String));
     expect(updated.verificationToken).not.toBe('ancien-token');
-    expect(sendVerificationEmail).toHaveBeenCalledWith(user.email, updated.verificationToken);
+    expect(sendEmail).toHaveBeenCalledWith(
+      user.email,
+      expect.any(String),
+      expect.stringContaining(`/users/verify/${updated.verificationToken}`),
+    );
 
     // l'ancien lien ne fonctionne plus, le nouveau oui
     expect((await request(app).get('/users/verify/ancien-token')).statusCode).toBe(400);
@@ -185,12 +201,12 @@ describe('POST /users/resend-email', () => {
 
     expect(res.statusCode).toBe(400);
     expect(res.body.result).toBe(false);
-    expect(sendVerificationEmail).not.toHaveBeenCalled();
+    expect(sendEmail).not.toHaveBeenCalled();
   });
 
   it("renvoie 500 si l'e-mail ne part pas", async () => {
     const { auth } = await createLoggedUser();
-    sendVerificationEmail.mockResolvedValueOnce({
+    sendEmail.mockResolvedValueOnce({
       data: null,
       error: { message: 'Resend indisponible' },
     });
@@ -228,6 +244,31 @@ describe('GET /users/me', () => {
     const res = await request(app).get('/users/me').set(auth);
 
     expect(res.body.user.isVerified).toBe(true);
+  });
+
+  it('renvoie les compteurs : events créés et participations (sans ses propres events)', async () => {
+    const { user, auth } = await createLoggedUser();
+    const eventId = () => new mongoose.Types.ObjectId(); // faux event : countDocuments ne vérifie pas qu'il existe
+    await Participant.insertMany([
+      { event: eventId(), user: user._id, role: 'organiser', status: 'accepted' }, // créé
+      { event: eventId(), user: user._id, role: 'organiser', status: 'accepted' }, // créé
+      { event: eventId(), user: user._id, role: 'guest', status: 'accepted' }, // participation
+      { event: eventId(), user: user._id, role: 'coorganiser', status: 'accepted' }, // participation (co-organisateur)
+      { event: eventId(), user: user._id, role: 'guest', status: 'invited' }, // pas encore accepté
+      { event: eventId(), user: user._id, role: 'guest', status: 'declined' }, // refusé
+    ]);
+
+    const res = await request(app).get('/users/me').set(auth);
+
+    expect(res.body.stats).toEqual({ created: 2, participations: 2 });
+  });
+
+  it('renvoie des compteurs à 0 pour un nouveau compte', async () => {
+    const { auth } = await createLoggedUser();
+
+    const res = await request(app).get('/users/me').set(auth);
+
+    expect(res.body.stats).toEqual({ created: 0, participations: 0 });
   });
 
   it('refuse un utilisateur non connecté (401)', async () => {
@@ -304,6 +345,310 @@ describe('POST /users/signin', () => {
     const res = await request(app).post('/users/signin').send({ email: newUser.email });
 
     expect(res.statusCode).toBe(400);
+    expect(res.body.result).toBe(false);
+  });
+});
+
+describe('PUT /users/me', () => {
+  it('modifie le prénom et le nom, et renvoie le user mis à jour', async () => {
+    const { user, auth } = await createLoggedUser();
+
+    const res = await request(app)
+      .put('/users/me')
+      .set(auth)
+      .send({ firstname: 'Alicia', lastname: 'Dupont' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.result).toBe(true);
+    expect(res.body.user).toMatchObject({
+      id: user.id,
+      firstname: 'Alicia',
+      lastname: 'Dupont',
+      email: user.email,
+    });
+    expect(res.body.user.password).toBeUndefined();
+    expect(res.body.user.token).toBeUndefined();
+
+    const inDb = await User.findById(user._id);
+    expect(inDb.firstname).toBe('Alicia');
+    expect(inDb.lastname).toBe('Dupont');
+  });
+
+  it('retire les espaces avant et après', async () => {
+    const { user, auth } = await createLoggedUser();
+
+    await request(app)
+      .put('/users/me')
+      .set(auth)
+      .send({ firstname: '  Alicia ', lastname: ' Dupont  ' });
+
+    const inDb = await User.findById(user._id);
+    expect(inDb.firstname).toBe('Alicia');
+    expect(inDb.lastname).toBe('Dupont');
+  });
+
+  it('ne modifie pas les autres champs (email, token…)', async () => {
+    const { user, auth } = await createLoggedUser();
+
+    await request(app)
+      .put('/users/me')
+      .set(auth)
+      .send({ firstname: 'Alicia', lastname: 'Dupont', email: 'pirate@test.fr', token: 'autre' });
+
+    const inDb = await User.findById(user._id);
+    expect(inDb.email).toBe(user.email);
+    expect(inDb.token).toBe('token-test');
+  });
+
+  it.each([
+    ['prénom absent', { lastname: 'Dupont' }],
+    ['nom absent', { firstname: 'Alicia' }],
+    ['prénom vide (que des espaces)', { firstname: '   ', lastname: 'Dupont' }],
+  ])('refuse une requête invalide : %s (400)', async (_cas, body) => {
+    const { user, auth } = await createLoggedUser();
+
+    const res = await request(app).put('/users/me').set(auth).send(body);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.result).toBe(false);
+    const inDb = await User.findById(user._id);
+    expect(inDb.firstname).toBe('Test'); // rien n'a changé
+  });
+
+  it('refuse un utilisateur non connecté (401)', async () => {
+    const res = await request(app)
+      .put('/users/me')
+      .send({ firstname: 'Alicia', lastname: 'Dupont' });
+
+    expect(res.statusCode).toBe(401);
+    expect(res.body.result).toBe(false);
+  });
+});
+
+describe('PUT /users/me/avatar', () => {
+  // Fausse photo envoyée comme un vrai formulaire (champ « photo », même nom qu'à l'inscription)
+  const sendPhoto = (auth) =>
+    request(app).put('/users/me/avatar').set(auth).attach('photo', Buffer.from('fake-image'), {
+      filename: 'avatar.jpg',
+      contentType: 'image/jpeg',
+    });
+
+  beforeEach(() => {
+    cloudinary.uploader.upload.mockClear();
+    cloudinary.uploader.destroy.mockClear();
+  });
+
+  it('envoie la photo sur Cloudinary, l’enregistre et renvoie le user mis à jour', async () => {
+    const { user, auth } = await createLoggedUser();
+
+    const res = await sendPhoto(auth);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.result).toBe(true);
+    expect(res.body.user).toMatchObject({
+      id: user.id,
+      firstname: user.firstname,
+      email: user.email,
+      avatar: {
+        url: 'https://res.cloudinary.com/demo/avatar.jpg',
+        publicId: 'myevent/tests/avatar',
+      },
+    });
+    expect(res.body.user.token).toBeUndefined();
+    expect(cloudinary.uploader.upload).toHaveBeenCalledTimes(1);
+
+    const inDb = await User.findById(user._id);
+    expect(inDb.avatar.publicId).toBe('myevent/tests/avatar');
+  });
+
+  it('supprime l’ancienne photo sur Cloudinary', async () => {
+    const { user, auth } = await createLoggedUser();
+    user.avatar = {
+      url: 'https://res.cloudinary.com/demo/ancienne.jpg',
+      publicId: 'myevent/ancienne',
+    };
+    await user.save();
+
+    await sendPhoto(auth);
+
+    expect(cloudinary.uploader.destroy).toHaveBeenCalledWith('myevent/ancienne');
+  });
+
+  it('ne supprime rien sur Cloudinary si le user n’avait pas de photo', async () => {
+    const { auth } = await createLoggedUser();
+
+    await sendPhoto(auth);
+
+    expect(cloudinary.uploader.destroy).not.toHaveBeenCalled();
+  });
+
+  it('refuse une requête sans photo (400)', async () => {
+    const { auth } = await createLoggedUser();
+
+    const res = await request(app).put('/users/me/avatar').set(auth);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.result).toBe(false);
+    expect(cloudinary.uploader.upload).not.toHaveBeenCalled();
+  });
+
+  it('refuse un fichier qui n’est pas une image (400)', async () => {
+    const { auth } = await createLoggedUser();
+
+    const res = await request(app)
+      .put('/users/me/avatar')
+      .set(auth)
+      .attach('photo', Buffer.from('fake-pdf'), {
+        filename: 'cv.pdf',
+        contentType: 'application/pdf',
+      });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.result).toBe(false);
+    expect(cloudinary.uploader.upload).not.toHaveBeenCalled();
+  });
+
+  it('refuse un utilisateur non connecté (401)', async () => {
+    const res = await sendPhoto({});
+
+    expect(res.statusCode).toBe(401);
+    expect(res.body.result).toBe(false);
+    expect(cloudinary.uploader.upload).not.toHaveBeenCalled();
+  });
+});
+
+describe('PUT /users/me/password', () => {
+  // User connecté avec un vrai mot de passe hashé (createLoggedUser n'en met pas)
+  const createUserWithPassword = async () => {
+    const { user, auth } = await createLoggedUser();
+    user.password = bcrypt.hashSync('ancien-mdp', 10);
+    user.isVerified = true; // pour pouvoir tester signin ensuite
+    await user.save();
+    return { user, auth };
+  };
+
+  const changePassword = (auth, body) =>
+    request(app).put('/users/me/password').set(auth).send(body);
+
+  it('enregistre le nouveau mot de passe, hashé avec bcrypt', async () => {
+    const { user, auth } = await createUserWithPassword();
+
+    const res = await changePassword(auth, {
+      currentPassword: 'ancien-mdp',
+      newPassword: 'nouveau-mdp',
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.result).toBe(true);
+    expect(res.body.password).toBeUndefined();
+
+    const inDb = await User.findById(user._id);
+    expect(inDb.password).not.toBe('nouveau-mdp'); // jamais en clair
+    expect(bcrypt.compareSync('nouveau-mdp', inDb.password)).toBe(true);
+    expect(bcrypt.compareSync('ancien-mdp', inDb.password)).toBe(false);
+  });
+
+  it('après le changement : signin marche avec le nouveau, plus avec l’ancien', async () => {
+    const { user, auth } = await createUserWithPassword();
+    await changePassword(auth, { currentPassword: 'ancien-mdp', newPassword: 'nouveau-mdp' });
+
+    const withNew = await request(app)
+      .post('/users/signin')
+      .send({ email: user.email, password: 'nouveau-mdp' });
+    const withOld = await request(app)
+      .post('/users/signin')
+      .send({ email: user.email, password: 'ancien-mdp' });
+
+    expect(withNew.statusCode).toBe(200);
+    expect(withOld.statusCode).toBe(401);
+  });
+
+  it('refuse un mot de passe actuel incorrect (403) et ne change rien', async () => {
+    const { user, auth } = await createUserWithPassword();
+
+    const res = await changePassword(auth, {
+      currentPassword: 'mauvais-mdp',
+      newPassword: 'nouveau-mdp',
+    });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body.result).toBe(false);
+    const inDb = await User.findById(user._id);
+    expect(bcrypt.compareSync('ancien-mdp', inDb.password)).toBe(true);
+  });
+
+  it.each([
+    ['mot de passe actuel absent', { newPassword: 'nouveau-mdp' }],
+    ['nouveau mot de passe absent', { currentPassword: 'ancien-mdp' }],
+    ['nouveau mot de passe vide', { currentPassword: 'ancien-mdp', newPassword: '' }],
+  ])('refuse une requête invalide : %s (400)', async (_cas, body) => {
+    const { user, auth } = await createUserWithPassword();
+
+    const res = await changePassword(auth, body);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.result).toBe(false);
+    const inDb = await User.findById(user._id);
+    expect(bcrypt.compareSync('ancien-mdp', inDb.password)).toBe(true);
+  });
+
+  it('refuse un utilisateur non connecté (401)', async () => {
+    const res = await changePassword(
+      {},
+      {
+        currentPassword: 'ancien-mdp',
+        newPassword: 'nouveau-mdp',
+      },
+    );
+
+    expect(res.statusCode).toBe(401);
+    expect(res.body.result).toBe(false);
+  });
+});
+
+describe('POST /users/signout', () => {
+  it('remplace le token : l’ancien ne permet plus d’accéder aux routes protégées', async () => {
+    const { user, auth } = await createLoggedUser();
+
+    const res = await request(app).post('/users/signout').set(auth);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.result).toBe(true);
+
+    // l'ancien token est refusé
+    const me = await request(app).get('/users/me').set(auth);
+    expect(me.statusCode).toBe(401);
+
+    // un nouveau token a été enregistré en base
+    const inDb = await User.findById(user._id);
+    expect(inDb.token).toBeDefined();
+    expect(inDb.token).not.toBe('token-test');
+  });
+
+  it('permet de se reconnecter ensuite avec email et mot de passe', async () => {
+    const { user, auth } = await createLoggedUser();
+    user.password = bcrypt.hashSync('motdepasse', 10);
+    user.isVerified = true;
+    await user.save();
+    await request(app).post('/users/signout').set(auth);
+
+    const res = await request(app)
+      .post('/users/signin')
+      .send({ email: user.email, password: 'motdepasse' });
+
+    expect(res.statusCode).toBe(200);
+    // le token renvoyé par signin est le nouveau, et il fonctionne
+    expect(res.body.token).not.toBe('token-test');
+    const me = await request(app)
+      .get('/users/me')
+      .set({ Authorization: `Bearer ${res.body.token}` });
+    expect(me.statusCode).toBe(200);
+  });
+
+  it('refuse un utilisateur non connecté (401)', async () => {
+    const res = await request(app).post('/users/signout');
+
+    expect(res.statusCode).toBe(401);
     expect(res.body.result).toBe(false);
   });
 });
