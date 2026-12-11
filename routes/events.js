@@ -564,6 +564,47 @@ router.get('/me', async (req, res) => {
   return res.json({ result: true, events });
 });
 
+// Lister les événements visibles dans Explorer, avec un filtre facultatif par titre.
+router.get('/explore', async (req, res) => {
+  try {
+    const { q } = req.query;
+    if (q !== undefined && (typeof q !== 'string' || q.length > 100)) {
+      return res.status(400).json({
+        result: false,
+        error: 'La recherche doit être un texte de 100 caractères maximum.',
+      });
+    }
+
+    const user = await getUserFromHeaders(req.headers);
+    const visibleEvents = [{ visibility: 'public' }];
+
+    if (user) {
+      const invitedEventIds = await Participant.distinct('event', {
+        user: user._id,
+        status: { $in: ['invited', 'accepted'] },
+      });
+      visibleEvents.push({ visibility: 'private', _id: { $in: invitedEventIds } });
+    }
+
+    const filters = { $or: visibleEvents };
+    const search = q?.trim();
+    if (search) {
+      const escapedSearch = search.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&');
+      filters.title = { $regex: escapedSearch, $options: 'i' };
+    }
+
+    const events = await Event.find(filters)
+      .select('title type date format location visibility coverImage.url')
+      .sort({ date: 1 })
+      .lean();
+
+    return res.json({ result: true, events });
+  } catch (error) {
+    console.error('Erreur Explorer :', error.message);
+    return res.status(500).json({ result: false, error: 'Impossible de charger les événements.' });
+  }
+});
+
 /* Détail d'un event (écran 5a) : GET /events/:id
    - event public : visible par tous, même sans compte ; event privé : participants (invité ou accepté) seulement
    - renvoie l'organisateur (populate), les participants acceptés si showGuestList = true
