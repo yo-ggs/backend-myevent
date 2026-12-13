@@ -36,6 +36,10 @@ const eventSchema = new mongoose.Schema({
     coordinates: { type: [Number], default: undefined }, // [longitude, latitude] (dans cet ordre)
   },
 
+  // Lieu en texte libre (ex. « Chez moi ») quand l'organisateur ne choisit pas une adresse proposée.
+  // Pas de coordonnées : l'event n'apparaît pas sur la carte. Event sur place : location OU place.
+  place: { type: String, trim: true, maxlength: 100 },
+
   onlineUrl: String,
   visibility: {
     type: String,

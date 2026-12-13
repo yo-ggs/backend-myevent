@@ -24,6 +24,12 @@ const TITLE_MAX = 32;
 // Type personnalisé (« Autre ») : 30 caractères maximum, comme dans l'app
 const CUSTOM_TYPE_MAX = 30;
 
+// Lieu en texte libre (« Chez moi ») : 100 caractères maximum
+const PLACE_MAX = 100;
+
+// Vrai si c'est un texte non vide
+const isFilled = (value) => typeof value === 'string' && value.trim() !== '';
+
 // app.js ajoute le préfixe /api/events. Ici, '/' donne POST /api/events.
 router.post('/', async (req, res) => {
   // 1. Retrouver le créateur grâce au token envoyé dans le header Authorization.
@@ -36,8 +42,9 @@ router.post('/', async (req, res) => {
     });
   }
 
-  // 2. Récupérer les champs texte. La date contient aussi l’heure.
-  const { title, date, type, format, address, onlineUrl, visibility, showGuestList } =
+  // address : adresse choisie dans les suggestions (géocodée → visible sur la carte)
+  // place : lieu en texte libre (« Chez moi »), sans coordonnées
+  const { title, date, type, format, address, place, onlineUrl, visibility, showGuestList } =
     req.body ?? {};
 
   // Le formulaire avec une photo peut envoyer 'true' ou 'false' en texte.
@@ -66,11 +73,17 @@ router.post('/', async (req, res) => {
     });
   }
 
-  // Le format détermine si on attend une adresse ou un lien.
-  if (format === 'inPerson' && (typeof address !== 'string' || !address.trim())) {
+  // Sur place : une adresse proposée OU un lieu en texte libre
+  if (format === 'inPerson' && !isFilled(address) && !isFilled(place)) {
     return res.status(400).json({
       result: false,
-      error: 'Indique une adresse pour un événement sur place.',
+      error: 'Indique une adresse ou un lieu pour un événement sur place.',
+    });
+  }
+  if (format === 'inPerson' && !isFilled(address) && place.trim().length > PLACE_MAX) {
+    return res.status(400).json({
+      result: false,
+      error: `Le lieu ne doit pas dépasser ${PLACE_MAX} caractères.`,
     });
   }
 
@@ -98,8 +111,8 @@ router.post('/', async (req, res) => {
   try {
     let location;
 
-    // Chercher les coordonnées avant d’envoyer la couverture.
-    if (format === 'inPerson') {
+    // Chercher les coordonnées avant d’envoyer la couverture (seulement pour une adresse proposée).
+    if (format === 'inPerson' && isFilled(address)) {
       const url = new URL('https://data.geopf.fr/geocodage/search');
       url.searchParams.set('q', address.trim());
       url.searchParams.set('limit', '1');
@@ -176,7 +189,12 @@ router.post('/', async (req, res) => {
       type,
       type: type.trim(),
       format,
-      ...(format === 'inPerson' ? { location } : { onlineUrl: onlineUrl.trim() }),
+      // Sur place : l'adresse géocodée (location) ou le lieu en texte libre (place)
+      ...(format === 'inPerson'
+        ? location
+          ? { location }
+          : { place: place.trim() }
+        : { onlineUrl: onlineUrl.trim() }),
       visibility,
       // 'false' doit devenir le booléen false avant l’enregistrement.
       showGuestList: showGuestList === true || showGuestList === 'true',
@@ -728,7 +746,7 @@ router.get('/me', async (req, res) => {
     .select('event role status')
     .populate({
       path: 'event',
-      select: 'title date format location onlineUrl organiser coverImage.url',
+      select: 'title date format location place onlineUrl organiser coverImage.url',
       populate: {
         path: 'organiser',
         select: 'firstname lastname',
@@ -758,9 +776,11 @@ function exploreDistanceMeters(origin, [longitude, latitude]) {
   const radians = (degrees) => (degrees * Math.PI) / 180;
   const latitudeDelta = radians(latitude - origin.latitude);
   const longitudeDelta = radians(longitude - origin.longitude);
-  const a = Math.sin(latitudeDelta / 2) ** 2 +
-    Math.cos(radians(origin.latitude)) * Math.cos(radians(latitude)) *
-    Math.sin(longitudeDelta / 2) ** 2;
+  const a =
+    Math.sin(latitudeDelta / 2) ** 2 +
+    Math.cos(radians(origin.latitude)) *
+      Math.cos(radians(latitude)) *
+      Math.sin(longitudeDelta / 2) ** 2;
   return Math.round(12_742_000 * Math.asin(Math.sqrt(Math.min(1, a))));
 }
 
@@ -769,7 +789,11 @@ router.get('/explore', async (req, res) => {
   try {
     const { q, type, city, dateFrom, dateTo, lat, lng } = req.query;
     const values = [q, type, city, dateFrom, dateTo, lat, lng];
-    if (values.some((value) => value !== undefined && (typeof value !== 'string' || value.length > 100))) {
+    if (
+      values.some(
+        (value) => value !== undefined && (typeof value !== 'string' || value.length > 100),
+      )
+    ) {
       return res.status(400).json({ result: false, error: 'Filtres Explorer invalides.' });
     }
 
@@ -806,12 +830,16 @@ router.get('/explore', async (req, res) => {
     }
     const selectedType = type?.trim();
     if (selectedType) {
-      filters.type = selectedType === 'autre'
-        ? { $nin: TYPES.filter((value) => value !== 'autre') }
-        : selectedType;
+      filters.type =
+        selectedType === 'autre'
+          ? { $nin: TYPES.filter((value) => value !== 'autre') }
+          : selectedType;
     }
     if (city?.trim()) {
-      filters['location.city'] = { $regex: '^' + escapeExploreSearch(city.trim()) + '$', $options: 'i' };
+      filters['location.city'] = {
+        $regex: '^' + escapeExploreSearch(city.trim()) + '$',
+        $options: 'i',
+      };
     }
     if (hasDate) filters.date = { $gte: start, $lt: end };
     if (origin) {
@@ -822,8 +850,9 @@ router.get('/explore', async (req, res) => {
       };
     }
 
-    const query = Event.find(filters)
-      .select('title type date format location visibility coverImage.url');
+    const query = Event.find(filters).select(
+      'title type date format location place visibility coverImage.url',
+    );
     if (!origin) query.sort({ date: 1 });
     const events = await query.lean();
     const counts = await Participant.aggregate([
@@ -837,9 +866,10 @@ router.get('/explore', async (req, res) => {
       events: events.map((event) => ({
         ...event,
         participantsCount: countByEvent.get(String(event._id)) ?? 0,
-        distanceMeters: origin && event.location?.coordinates?.length === 2
-          ? exploreDistanceMeters(origin, event.location.coordinates)
-          : null,
+        distanceMeters:
+          origin && event.location?.coordinates?.length === 2
+            ? exploreDistanceMeters(origin, event.location.coordinates)
+            : null,
       })),
     });
   } catch (error) {
@@ -998,7 +1028,7 @@ router.put('/:id', async (req, res) => {
     }
 
     // 4. Vérifier les champs envoyés (un champ absent n'est pas modifié)
-    const { title, date, type, description, visibility, address, onlineUrl, showGuestList } =
+    const { title, date, type, description, visibility, address, place, onlineUrl, showGuestList } =
       req.body ?? {};
     const invalid = (error) => res.status(400).json({ result: false, error });
 
@@ -1029,6 +1059,14 @@ router.put('/:id', async (req, res) => {
         return invalid('Cet événement est en ligne : modifie son lien, pas son adresse.');
       if (typeof address !== 'string' || !address.trim()) return invalid('Indique une adresse.');
     }
+    if (place !== undefined) {
+      if (event.format !== 'inPerson')
+        return invalid('Cet événement est en ligne : modifie son lien, pas son lieu.');
+      if (!isFilled(place)) return invalid('Indique un lieu.');
+      if (place.trim().length > PLACE_MAX)
+        return invalid(`Le lieu ne doit pas dépasser ${PLACE_MAX} caractères.`);
+    }
+
     if (onlineUrl !== undefined) {
       if (event.format !== 'virtual')
         return invalid('Cet événement est sur place : modifie son adresse, pas son lien.');
@@ -1047,6 +1085,11 @@ router.put('/:id', async (req, res) => {
       if (geo.error)
         return res.status(geo.error.status).json({ result: false, error: geo.error.message });
       event.location = geo.location;
+      event.place = undefined; // l'adresse remplace le lieu en texte libre
+    } else if (place !== undefined) {
+      // Lieu en texte libre : plus de coordonnées (l'event quitte la carte)
+      event.place = place.trim();
+      event.location = undefined;
     }
 
     // 6. Nouvelle couverture : on l'envoie sur Cloudinary (l'ancienne sera supprimée après l'enregistrement)
