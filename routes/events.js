@@ -958,12 +958,25 @@ function exploreDistanceMeters(origin, [longitude, latitude]) {
   return Math.round(12_742_000 * Math.asin(Math.sqrt(Math.min(1, a))));
 }
 
+// Explorer : 6 valeurs au plus par filtre (type=concert&type=apero, city=Lyon&city=Paris,
+// dateFrom=…&dateTo=…&dateFrom=…&dateTo=… pour plusieurs plages de dates)
+const EXPLORE_MAX_VALUES = 6;
+
 // Lister les événements visibles dans Explorer, avec un filtre facultatif par titre.
+// type, city et les plages de dates peuvent être répétés : dans un même filtre les valeurs
+// s'additionnent (Lyon OU Paris), et les filtres se combinent entre eux (type ET ville ET date).
 router.get('/explore', async (req, res) => {
   try {
-    const { q, type, city, dateFrom, dateTo, lat, lng } = req.query;
-    const values = [q, type, city, dateFrom, dateTo, lat, lng];
+    const { q, lat, lng } = req.query;
+    // une valeur → [valeur] ; plusieurs (paramètre répété) → tableau ; absent → []
+    const list = (value) => [value ?? []].flat();
+    const types = list(req.query.type);
+    const cities = list(req.query.city);
+    const dateFroms = list(req.query.dateFrom);
+    const dateTos = list(req.query.dateTo);
+    const values = [q, lat, lng, ...types, ...cities, ...dateFroms, ...dateTos];
     if (
+      [types, cities, dateFroms].some((values) => values.length > EXPLORE_MAX_VALUES) ||
       values.some(
         (value) => value !== undefined && (typeof value !== 'string' || value.length > 100),
       )
@@ -971,10 +984,12 @@ router.get('/explore', async (req, res) => {
       return res.status(400).json({ result: false, error: 'Filtres Explorer invalides.' });
     }
 
-    const start = new Date(dateFrom);
-    const end = new Date(dateTo);
-    const hasDate = dateFrom !== undefined || dateTo !== undefined;
-    if (hasDate && !(start < end)) {
+    // Plages de dates : un début et une fin par plage, le début avant la fin
+    const ranges = dateFroms.map((from, index) => ({
+      start: new Date(from),
+      end: new Date(dateTos[index]),
+    }));
+    if (dateFroms.length !== dateTos.length || ranges.some(({ start, end }) => !(start < end))) {
       return res.status(400).json({ result: false, error: 'Dates de recherche invalides.' });
     }
 
@@ -997,27 +1012,36 @@ router.get('/explore', async (req, res) => {
       visibleEvents.push({ visibility: 'private', _id: { $in: invitedEventIds } });
     }
 
-    const filters = { $or: visibleEvents, date: { $gt: new Date() } };
+    const filters = { $or: visibleEvents, date: { $gt: new Date() }, $and: [] };
     if (q?.trim()) {
       const match = { $regex: escapeExploreSearch(q.trim()), $options: 'i' };
-      filters.$and = [{ $or: [{ title: match }, { type: { ...match, $nin: TYPES } }] }];
+      filters.$and.push({ $or: [{ title: match }, { type: { ...match, $nin: TYPES } }] });
     }
-    const selectedType = type?.trim();
-    if (selectedType) {
-      filters.type =
-        selectedType === 'autre'
-          ? { $nin: TYPES.filter((value) => value !== 'autre') }
-          : selectedType;
+    // Types : l'un des types choisis ; « autre » = tout type qui n'est pas dans la liste
+    const selectedTypes = types.map((value) => value.trim()).filter(Boolean);
+    if (selectedTypes.length) {
+      const knownTypes = selectedTypes.filter((value) => value !== 'autre');
+      const typeConditions = [];
+      if (knownTypes.length) typeConditions.push({ type: { $in: knownTypes } });
+      if (selectedTypes.includes('autre')) {
+        typeConditions.push({ type: { $nin: TYPES.filter((value) => value !== 'autre') } });
+      }
+      filters.$and.push({ $or: typeConditions });
     }
-    if (city?.trim()) {
+    // Villes : l'une des villes choisies (nom exact, sans tenir compte des majuscules)
+    const selectedCities = cities.map((value) => value.trim()).filter(Boolean);
+    if (selectedCities.length) {
       filters['location.city'] = {
-        $regex: '^' + escapeExploreSearch(city.trim()) + '$',
-        $options: 'i',
+        $in: selectedCities.map((name) => new RegExp('^' + escapeExploreSearch(name) + '$', 'i')),
       };
     }
-    if (hasDate) {
-      Object.assign(filters.date, { $gte: start, $lt: end });
+    // Dates : dans l'une des plages choisies
+    if (ranges.length) {
+      filters.$and.push({
+        $or: ranges.map(({ start, end }) => ({ date: { $gte: start, $lt: end } })),
+      });
     }
+    if (!filters.$and.length) delete filters.$and; // MongoDB refuse un $and vide
     if (origin) {
       filters.location = {
         $near: {
