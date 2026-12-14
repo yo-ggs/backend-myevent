@@ -43,11 +43,14 @@ router.post('/events/:id/publications', async (req, res) => {
       });
     }
 
-    const { kind, post, countdownTo, countdownText } = req.body ?? {};
+    const { kind, post, countdownText } = req.body ?? {};
     if (kind === 'countdown') {
-      const target = typeof countdownTo === 'string' ? new Date(countdownTo) : null;
+      const target = access.event.date ? new Date(access.event.date) : null;
       if (!target || !(target.getTime() > Date.now())) {
-        return res.status(400).json({ result: false, error: 'Choisis une date cible dans le futur.' });
+        return res.status(400).json({
+          result: false,
+          error: 'La date de début de l’événement doit être dans le futur.',
+        });
       }
       if (countdownText !== undefined && (typeof countdownText !== 'string' || countdownText.trim().length > 120)) {
         return res.status(400).json({ result: false, error: 'Le texte doit faire 120 caractères maximum.' });
