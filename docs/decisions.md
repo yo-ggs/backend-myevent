@@ -49,6 +49,7 @@ Les choix qui ne sont pas évidents en lisant le code, et pourquoi on les a fait
 - **Contexte** : les tests de routes écrivent en base ; ils ne doivent pas polluer les vraies données.
 - **Décision** : `mongodb-memory-server` démarre une base temporaire pour les tests (voir [testing.md](testing.md)), avec une sécurité `assertTestDatabase()`.
 - **Conséquence** : les tests sont isolés, reproductibles, et marchent sans connexion à Atlas.
+- **Replica set** : la base de test est un _replica set_ d'un seul serveur (`MongoMemoryReplSet`) et non un serveur simple. MongoDB n'accepte les transactions (`Model.db.transaction`, utilisées par `PUT /events/:id/participation` et l'envoi d'un message) que sur un replica set, comme Atlas. Avec un serveur simple, ces routes renvoyaient 500 dans les tests.
 
 ## Jest lancé avec `--experimental-vm-modules`
 
