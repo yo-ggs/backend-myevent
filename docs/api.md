@@ -39,6 +39,7 @@ URL de base en local : `http://localhost:3000`
 | DELETE | `/users/me` | Supprimer son compte et tout son contenu (demande le mot de passe) | Oui | ✅ |
 | POST | `/events` | Créer un event | Oui | ✅ |
 | POST | `/events/:eventId/join` | Rejoindre un event public | Oui | ✅ |
+| POST | `/events/join/:inviteToken` | Rejoindre un event avec son lien d'invitation (devient invité) | Oui | ✅ |
 | POST | `/events/:eventId/invite` | Inviter des users (lignes participants + notifications) | Oui | ✅ |
 | GET | `/events/:eventId/participants` | Liste des participants d'un event (organisateur, coorganisateurs) | Oui | ✅ |
 | PUT | `/events/:eventId/participants/:userId/role` | Demander à un coorganisateur de devenir organisateur (`{ role: "organiser" }`) | Oui | ✅ |
@@ -483,6 +484,33 @@ L'utilisateur connecté rejoint un event public : une entrée `participants` est
 | ---- | ----------------------------- |
 | 401  | Non connecté                  |
 | 409  | Déjà participant de cet event |
+
+### POST /events/join/:inviteToken
+
+L'utilisateur connecté ouvre le lien d'invitation d'un event (partagé depuis l'écran « Inviter »). Il devient **invité** : une entrée `participants` est créée avec `role: "guest"` et `status: "invited"`, puis il choisit lui-même s'il participe (`PUT /events/:eventId/participation`). Le lien marche aussi pour un event **privé**. Aucune notification n'est envoyée : l'organisateur est prévenu quand l'invité accepte.
+
+Si l'utilisateur a déjà une entrée `participants` pour cet event :
+
+| `status` actuel | Résultat |
+| --------------- | -------- |
+| `invited` ou `accepted` (organisateur et coorganisateurs compris) | rien ne change, pas de doublon |
+| `declined` | repasse en `invited` : il peut choisir à nouveau |
+
+**Protégée** : oui
+
+**Réponse 200** : l'id de l'event, pour ouvrir sa page dans l'app
+
+```json
+{ "result": true, "eventId": "6650f1c2a1b2c3d4e5f60789" }
+```
+
+**Erreurs**
+
+| Code | Cas |
+| ---- | --- |
+| 401  | Non connecté |
+| 404  | Lien d'invitation inconnu (`"Ce lien d'invitation n'est pas valide."`) |
+| 409  | Event terminé (`"Cet événement est terminé."`) |
 
 ### POST /events/:eventId/invite
 

@@ -220,6 +220,139 @@ describe('POST /events', () => {
     });
   });
 
+  // Lien d'invitation partagé (carte Trello « partager un lien d'invitation ») :
+  // la personne qui clique est ajoutée en invitée, puis choisit elle-même si elle participe
+  describe('POST /events/join/:inviteToken', () => {
+    const TOKEN = 'lien-invitation-123';
+
+    // Un event (privé : le lien marche aussi pour eux) avec son lien d'invitation
+    async function createEventWithLink(extra = {}) {
+      const { user: organiser, auth: organiserAuth } = await createLoggedUser('organiser');
+      const event = await Event.create({
+        ...newEvent,
+        visibility: 'private',
+        organiser: organiser._id,
+        inviteToken: TOKEN,
+        ...extra,
+      });
+      await Participant.create({
+        event: event._id,
+        user: organiser._id,
+        role: 'organiser',
+        status: 'accepted',
+      });
+      return { event, organiser, organiserAuth };
+    }
+
+    const join = (auth, token = TOKEN) =>
+      request(app)
+        .post(`/events/join/${token}`)
+        .set(auth ?? {});
+
+    it("bon lien → ajouté en invité (guest, invited), même si l'event est privé, et renvoie eventId", async () => {
+      const { event } = await createEventWithLink();
+      const { user, auth } = await createLoggedUser('guest');
+
+      const res = await join(auth);
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toEqual({ result: true, eventId: String(event._id) });
+      const participant = await Participant.findOne({ event: event._id, user: user._id });
+      expect(participant).toMatchObject({ role: 'guest', status: 'invited' });
+    });
+
+    it("pas de notification à l'organisateur : elle partira quand l'invité acceptera", async () => {
+      await createEventWithLink();
+      const { auth } = await createLoggedUser('guest');
+
+      await join(auth);
+
+      expect(await Notification.countDocuments()).toBe(0);
+    });
+
+    it('déjà invité → reste invité, sans doublon', async () => {
+      const { event } = await createEventWithLink();
+      const { user, auth } = await createLoggedUser('guest');
+      await Participant.create({ event: event._id, user: user._id, status: 'invited' });
+
+      const res = await join(auth);
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body.eventId).toBe(String(event._id));
+      const rows = await Participant.find({ event: event._id, user: user._id });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].status).toBe('invited');
+    });
+
+    it('déjà participant (accepted) → ne change rien, sans doublon', async () => {
+      const { event } = await createEventWithLink();
+      const { user, auth } = await createLoggedUser('guest');
+      await Participant.create({ event: event._id, user: user._id, status: 'accepted' });
+
+      const res = await join(auth);
+
+      expect(res.statusCode).toBe(200);
+      const rows = await Participant.find({ event: event._id, user: user._id });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].status).toBe('accepted');
+    });
+
+    it('avait refusé (declined) → repasse en invité, pour pouvoir choisir à nouveau', async () => {
+      const { event } = await createEventWithLink();
+      const { user, auth } = await createLoggedUser('guest');
+      await Participant.create({ event: event._id, user: user._id, status: 'declined' });
+
+      const res = await join(auth);
+
+      expect(res.statusCode).toBe(200);
+      const rows = await Participant.find({ event: event._id, user: user._id });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].status).toBe('invited');
+    });
+
+    it("l'organisateur qui clique sur son propre lien garde son rôle", async () => {
+      const { event, organiser, organiserAuth } = await createEventWithLink();
+
+      const res = await join(organiserAuth);
+
+      expect(res.statusCode).toBe(200);
+      const rows = await Participant.find({ event: event._id, user: organiser._id });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ role: 'organiser', status: 'accepted' });
+    });
+
+    it('lien inconnu → 404, personne ajouté', async () => {
+      await createEventWithLink();
+      const { auth } = await createLoggedUser('guest');
+
+      const res = await join(auth, 'faux-lien');
+
+      expect(res.statusCode).toBe(404);
+      expect(res.body.result).toBe(false);
+      expect(await Participant.countDocuments()).toBe(1); // seulement l'organisateur
+    });
+
+    it('pas connecté → 401', async () => {
+      await createEventWithLink();
+
+      const res = await join();
+
+      expect(res.statusCode).toBe(401);
+      expect(res.body.result).toBe(false);
+    });
+
+    it('event terminé → 409, personne ajouté', async () => {
+      await createEventWithLink({ date: '2020-01-01T19:00:00.000Z' });
+      const { auth } = await createLoggedUser('guest');
+
+      const res = await join(auth);
+
+      expect(res.statusCode).toBe(409);
+      expect(res.body).toEqual({ result: false, error: 'Cet événement est terminé.' });
+      expect(await Participant.countDocuments()).toBe(1);
+    });
+  });
+
   describe('POST /events/:eventId/invite', () => {
     // Crée un event et la ligne participants de son organisateur (comme le fera POST /events)
     async function createEventWithOrganiser() {

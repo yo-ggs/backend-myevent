@@ -1375,6 +1375,46 @@ router.delete('/:id/participation', async (req, res) => {
   }
 });
 
+/* Rejoindre un event avec son lien d'invitation (lien partagé depuis l'écran « Inviter »).
+   Le user devient invité (guest, invited), puis choisit lui-même s'il participe.
+   Marche aussi pour un event privé : avoir le lien, c'est être invité. */
+router.post('/join/:inviteToken', async (req, res) => {
+  try {
+    const user = await getUserFromHeaders(req.headers);
+    if (!user) {
+      return res.status(401).json({ result: false, error: 'Non connecté.' });
+    }
+
+    const event = await Event.findOne({ inviteToken: req.params.inviteToken });
+    if (!event) {
+      return res.status(404).json({ result: false, error: "Ce lien d'invitation n'est pas valide." });
+    }
+    if (isEventFinished(event)) {
+      return res.status(409).json({ result: false, error: EVENT_FINISHED_MESSAGE });
+    }
+
+    const participant = await Participant.findOne({ event: event._id, user: user._id });
+    if (!participant) {
+      // 1re fois : ajouté en invité
+      await Participant.create({
+        event: event._id,
+        user: user._id,
+        role: 'guest',
+        status: 'invited',
+      });
+    } else if (participant.status === 'declined') {
+      // il avait refusé : il peut choisir à nouveau
+      participant.status = 'invited';
+      await participant.save();
+    }
+    // déjà invité ou participant (ou organisateur) : rien à changer
+
+    return res.json({ result: true, eventId: event._id });
+  } catch (error) {
+    return res.status(500).json({ result: false, error: error.message });
+  }
+});
+
 /* Rejoindre un event public (contrat : docs/api.md).
    Crée une ligne participants : invité (guest), invitation acceptée. Prévient l'organisateur. */
 router.post('/:id/join', async (req, res) => {
