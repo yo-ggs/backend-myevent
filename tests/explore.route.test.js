@@ -100,3 +100,54 @@ describe('GET /events/explore : plusieurs types et plusieurs villes', () => {
     expect((await explore(sevenCities)).res.statusCode).toBe(400);
   });
 });
+
+describe('GET /events/explore : plusieurs plages de dates', () => {
+  const day = (n) => new Date(Date.now() + n * 24 * 3600 * 1000);
+
+  // Events publics dans 2, 10 et 20 jours
+  async function setupDates() {
+    const { user } = await createLoggedUser('token-orga');
+    for (const [title, n] of [
+      ['Dans 2 jours', 2],
+      ['Dans 10 jours', 10],
+      ['Dans 20 jours', 20],
+    ]) {
+      await Event.create({
+        title,
+        type: 'apero',
+        date: day(n),
+        format: 'virtual',
+        visibility: 'public',
+        organiser: user._id,
+      });
+    }
+  }
+  const range = (from, to) => [
+    ['dateFrom', day(from).toISOString()],
+    ['dateTo', day(to).toISOString()],
+  ];
+
+  it('une plage : comme avant', async () => {
+    await setupDates();
+    const { titles } = await explore(range(1, 3));
+    expect(titles).toEqual(['Dans 2 jours']);
+  });
+
+  it('deux plages : les events de l’une ou de l’autre', async () => {
+    await setupDates();
+    const { titles } = await explore([...range(1, 3), ...range(19, 21)]);
+    expect(titles).toEqual(['Dans 2 jours', 'Dans 20 jours']);
+  });
+
+  it('plage incomplète ou à l’envers → 400', async () => {
+    await setupDates();
+    const missingEnd = [...range(1, 3), ['dateFrom', day(19).toISOString()]];
+    expect((await explore(missingEnd)).res.statusCode).toBe(400);
+    expect((await explore(range(5, 4))).res.statusCode).toBe(400);
+  });
+
+  it('plus de 6 plages → 400', async () => {
+    const seven = Array.from({ length: 7 }, (_, i) => range(i, i + 1)).flat();
+    expect((await explore(seven)).res.statusCode).toBe(400);
+  });
+});
