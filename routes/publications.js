@@ -5,6 +5,10 @@
 //   DELETE /publications/:id          supprimer une publication et ses images Cloudinary
 //   PUT    /publications/:id/pin      épingler / désépingler un post (un seul par event)
 //   PUT    /publications/:id/vote     voter à un sondage, changer ou retirer son vote
+//   POST   /publications/:id/like                       j'aime / je n'aime plus un post
+//   POST   /publications/:id/comments                   commenter un post
+//   DELETE /publications/:id/comments/:commentId        supprimer un commentaire (auteur, orga, coorgas)
+//   POST   /publications/:id/comments/:commentId/like   j'aime / je n'aime plus un commentaire
 // Ce routeur est monté sur "/" dans app.js : les chemins ci-dessous sont donc complets.
 const express = require('express');
 const mongoose = require('mongoose');
@@ -24,6 +28,46 @@ const POLL_OPTION_MAX = 60;
 const POLL_OPTIONS_MIN = 2;
 const POLL_OPTIONS_MAX = 20;
 const AUTHOR_FIELDS = 'firstname lastname avatar'; // champs du user renvoyés avec une publication
+const COMMENT_MAX = 500; // longueur maximale d'un commentaire
+
+/* Likes et commentaires : vérifications communes, dans l'ordre 401 → 404 → 403 → 400.
+   Réservé aux participants qui ont accepté l'invitation, et aux posts.
+   Renvoie { user, publication, participation }, ou null après avoir répondu l'erreur. */
+async function loadPostForParticipant(req, res) {
+  const user = await getUserFromHeaders(req.headers);
+  if (!user) {
+    res.status(401).json({ result: false, error: 'Tu dois être connecté.' });
+    return null;
+  }
+  const publication = mongoose.isValidObjectId(req.params.id)
+    ? await Publication.findById(req.params.id)
+    : null;
+  if (!publication) {
+    res.status(404).json({ result: false, error: 'Publication introuvable.' });
+    return null;
+  }
+  const participation = await Participant.findOne({
+    event: publication.event,
+    user: user._id,
+    status: 'accepted',
+  });
+  if (!participation) {
+    res.status(403).json({
+      result: false,
+      error: 'Seuls les participants qui ont accepté l’invitation peuvent réagir.',
+    });
+    return null;
+  }
+  if (publication.kind !== 'post' || !publication.post) {
+    res.status(400).json({ result: false, error: 'On ne peut aimer et commenter que les posts.' });
+    return null;
+  }
+  return { user, publication, participation };
+}
+
+// Commentaire du post par son id (null si l'id est invalide ou inconnu)
+const findComment = (publication, commentId) =>
+  mongoose.isValidObjectId(commentId) ? publication.post.comments.id(commentId) : null;
 
 /* Publier un post ou un compte à rebours dans un event.
    Les photos sont d'abord envoyées par le front à POST /api/upload : on reçoit ici leur { url, publicId }. */
@@ -497,6 +541,129 @@ router.put('/publications/:id/vote', async (req, res) => {
   } catch (error) {
     console.error('Erreur vote sondage', error.message);
     return res.status(500).json({ result: false, error: 'Impossible d’enregistrer le vote.' });
+  }
+});
+
+/* J'aime / je n'aime plus un post : POST /publications/:id/like  (bascule)
+   Réponse : { liked, likes }. Mises à jour atomiques ($addToSet / $pull). */
+router.post('/publications/:id/like', async (req, res) => {
+  try {
+    const loaded = await loadPostForParticipant(req, res);
+    if (!loaded) return;
+    const { user, publication } = loaded;
+
+    const liked = !publication.post.likes.some((id) => String(id) === String(user._id));
+    const updated = await Publication.findByIdAndUpdate(
+      publication._id,
+      liked ? { $addToSet: { 'post.likes': user._id } } : { $pull: { 'post.likes': user._id } },
+      { new: true },
+    );
+
+    return res.json({ result: true, liked, likes: updated.post.likes.map(String) });
+  } catch (error) {
+    console.error('Erreur like', error.message);
+    return res.status(500).json({ result: false, error: 'Impossible d’enregistrer le like.' });
+  }
+});
+
+/* Commenter un post : POST /publications/:id/comments  (body : { content }, 500 caractères max)
+   Réponse 201 : { comment } avec son auteur. */
+router.post('/publications/:id/comments', async (req, res) => {
+  try {
+    const loaded = await loadPostForParticipant(req, res);
+    if (!loaded) return;
+    const { user, publication } = loaded;
+
+    const { content } = req.body ?? {};
+    const text = typeof content === 'string' ? content.trim() : '';
+    if (!text || text.length > COMMENT_MAX) {
+      return res.status(400).json({
+        result: false,
+        error: `Écris un commentaire (${COMMENT_MAX} caractères maximum).`,
+      });
+    }
+
+    const commentId = new mongoose.Types.ObjectId();
+    await Publication.updateOne(
+      { _id: publication._id },
+      { $push: { 'post.comments': { _id: commentId, author: user._id, content: text } } },
+    );
+    const updated = await Publication.findById(publication._id).populate(
+      'post.comments.author',
+      AUTHOR_FIELDS,
+    );
+
+    return res.status(201).json({ result: true, comment: updated.post.comments.id(commentId) });
+  } catch (error) {
+    console.error('Erreur commentaire', error.message);
+    return res.status(500).json({ result: false, error: 'Impossible d’ajouter le commentaire.' });
+  }
+});
+
+/* Supprimer un commentaire : DELETE /publications/:id/comments/:commentId
+   Son auteur, l'organisateur ou un coorganisateur (invitation acceptée). */
+router.delete('/publications/:id/comments/:commentId', async (req, res) => {
+  try {
+    const loaded = await loadPostForParticipant(req, res);
+    if (!loaded) return;
+    const { user, publication, participation } = loaded;
+
+    const comment = findComment(publication, req.params.commentId);
+    if (!comment) {
+      return res.status(404).json({ result: false, error: 'Commentaire introuvable.' });
+    }
+    const isAuthor = String(comment.author) === String(user._id);
+    if (!isAuthor && !MANAGER_ROLES.includes(participation.role)) {
+      return res.status(403).json({
+        result: false,
+        error:
+          "Seuls l'auteur, l'organisateur et les coorganisateurs peuvent supprimer ce commentaire.",
+      });
+    }
+
+    await Publication.updateOne(
+      { _id: publication._id },
+      { $pull: { 'post.comments': { _id: comment._id } } },
+    );
+    return res.json({ result: true });
+  } catch (error) {
+    console.error('Erreur suppression commentaire', error.message);
+    return res
+      .status(500)
+      .json({ result: false, error: 'Impossible de supprimer le commentaire.' });
+  }
+});
+
+/* J'aime / je n'aime plus un commentaire : POST /publications/:id/comments/:commentId/like
+   Réponse : { liked, likes } (likes du commentaire). */
+router.post('/publications/:id/comments/:commentId/like', async (req, res) => {
+  try {
+    const loaded = await loadPostForParticipant(req, res);
+    if (!loaded) return;
+    const { user, publication } = loaded;
+
+    const comment = findComment(publication, req.params.commentId);
+    if (!comment) {
+      return res.status(404).json({ result: false, error: 'Commentaire introuvable.' });
+    }
+
+    const liked = !comment.likes.some((id) => String(id) === String(user._id));
+    const updated = await Publication.findOneAndUpdate(
+      { _id: publication._id },
+      liked
+        ? { $addToSet: { 'post.comments.$[c].likes': user._id } }
+        : { $pull: { 'post.comments.$[c].likes': user._id } },
+      { new: true, arrayFilters: [{ 'c._id': comment._id }] },
+    );
+
+    return res.json({
+      result: true,
+      liked,
+      likes: updated.post.comments.id(comment._id).likes.map(String),
+    });
+  } catch (error) {
+    console.error('Erreur like commentaire', error.message);
+    return res.status(500).json({ result: false, error: 'Impossible d’enregistrer le like.' });
   }
 });
 
