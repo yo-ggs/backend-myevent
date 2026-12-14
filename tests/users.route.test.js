@@ -123,6 +123,20 @@ describe('POST /users/signup', () => {
     expect(res.statusCode).toBe(409);
     expect(res.body.result).toBe(false);
   });
+
+  it("l'e-mail de validation est mis en forme, avec un bouton « Valider mon adresse e-mail »", async () => {
+    await request(app).post('/users/signup').send(newUser);
+
+    const user = await User.findOne({ email: newUser.email });
+    const [, subject, html] = sendEmail.mock.calls[0];
+    expect(subject).toBe('Confirme ton adresse e-mail');
+    expect(html).toContain('<!DOCTYPE html>'); // e-mail complet (modules/emailLayout.js)
+    expect(html).toMatch(
+      new RegExp(
+        `<a href="[^"]*/users/verify/${user.verificationToken}"[^>]*>\\s*Valider mon adresse e-mail`,
+      ),
+    );
+  });
 });
 
 // La route est ouverte depuis l'e-mail, dans le navigateur : elle répond par une page HTML
@@ -178,6 +192,8 @@ describe('POST /users/resend-email', () => {
       expect.any(String),
       expect.stringContaining(`/users/verify/${updated.verificationToken}`),
     );
+
+    expect(sendEmail.mock.calls[0][2]).toContain('Valider mon adresse e-mail'); // même e-mail mis en forme
 
     // l'ancien lien ne fonctionne plus, le nouveau oui
     expect((await request(app).get('/users/verify/ancien-token')).statusCode).toBe(400);

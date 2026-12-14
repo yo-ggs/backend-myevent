@@ -86,6 +86,14 @@ describe('PUT /users/me/email', () => {
       expect.any(String),
       expect.stringContaining(`/users/confirm-email/${inDb.emailChangeToken}`),
     );
+    // e-mail mis en forme (modules/emailLayout.js), avec un bouton
+    const html = sendEmail.mock.calls[0][2];
+    expect(html).toContain('<!DOCTYPE html>');
+    expect(html).toMatch(
+      new RegExp(
+        `<a href="[^"]*/users/confirm-email/${inDb.emailChangeToken}"[^>]*>\\s*Confirmer cette adresse`,
+      ),
+    );
   });
 
   it('enregistre la nouvelle adresse en minuscules et sans espaces', async () => {
