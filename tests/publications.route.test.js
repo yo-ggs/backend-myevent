@@ -169,12 +169,10 @@ describe('POST /events/:id/publications (kind = post)', () => {
     expect(res.body.publication.post.media).toHaveLength(4);
   });
 
-  it('kind inconnu ou pas encore disponible (poll) → 400', async () => {
+  it('kind inconnu → 400 (les sondages sont testés dans poll.route.test.js)', async () => {
     const { event, organiserAuth } = await setup();
     const inconnu = await publish(event, organiserAuth, { kind: 'video' });
-    const sondage = await publish(event, organiserAuth, { kind: 'poll', poll: { question: '?' } });
     expect(inconnu.statusCode).toBe(400);
-    expect(sondage.statusCode).toBe(400);
   });
 
   it('event inconnu → 404', async () => {
