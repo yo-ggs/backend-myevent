@@ -30,6 +30,9 @@ URL de base en local : `http://localhost:3000`
 | GET | `/users/me` | Infos du user connecté (`isVerified`, compteurs du Profil `stats`, `pendingEmail`) | Oui | ✅ |
 | POST | `/users/signin` | Se connecter | Non | ✅ |
 | POST | `/users/signout` | Se déconnecter (remplace le token) | Oui | ✅ |
+| POST | `/users/forgot-password` | Mot de passe oublié : envoie un lien valable 1 h | Non | ✅ |
+| GET | `/users/reset-password/:token` | Formulaire « nouveau mot de passe » (lien reçu par e-mail) | Non | ✅ |
+| POST | `/users/reset-password/:token` | Enregistrer le nouveau mot de passe (envoi du formulaire) | Non | ✅ |
 | GET | `/users/search` | Chercher des users par prénom ou nom (écran Inviter) | Oui | ✅ |
 | PUT | `/users/me` | Modifier son prénom et son nom | Oui | ✅ |
 | PUT | `/users/me/avatar` | Changer sa photo de profil (Cloudinary) | Oui | ✅ |
@@ -387,6 +390,58 @@ L'e-mail, le mot de passe et le token ne sont jamais renvoyés.
 | Code | Cas                                   |
 | ---- | ------------------------------------- |
 | 401  | Email inconnu ou mauvais mot de passe |
+
+### POST /users/forgot-password
+
+Lien « Mot de passe oublié ? » de l'écran « Se connecter ». Si un compte a cette adresse : crée un `resetPasswordToken` valable **1 h** (`resetPasswordExpires`) et envoie le lien `GET /users/reset-password/:token` par e-mail (`modules/sendEmail.js`, mis en forme par `modules/emailLayout.js`). Une nouvelle demande remplace la précédente : seul le dernier lien marche.
+
+**Même réponse si l'adresse est inconnue** (aucun e-mail n'est envoyé) : on ne révèle pas qui a un compte. L'app affiche toujours « Si un compte existe pour cette adresse, tu vas recevoir un e-mail. »
+
+**Protégée** : non
+
+**Body** (JSON) : `email` (cherché en minuscules, sans espaces)
+
+**Réponse 200**
+
+```json
+{ "result": true }
+```
+
+**Erreurs**
+
+| Code | Body                                                               | Cas                          |
+| ---- | ------------------------------------------------------------------ | ---------------------------- |
+| 400  | `{ "result": false, "error": "Email obligatoire." }`               | `email` absent ou vide       |
+| 500  | `{ "result": false, "error": "L'e-mail n'a pas pu être envoyé." }` | Échec de l'envoi de l'e-mail |
+
+### GET /users/reset-password/:token
+
+Lien reçu par e-mail. Si le token existe et n'a pas expiré : renvoie une page avec un formulaire `<form method="POST">` (champ `password`) qui envoie vers `POST /users/reset-password/:token`.
+
+**Protégée** : non (ouverte depuis l'e-mail, dans le navigateur)
+
+**Réponse** : une **page HTML** (`modules/htmlPage.js`), comme `GET /users/confirm-email/:token`.
+
+| Code | Page                                          | Cas                                                                                |
+| ---- | --------------------------------------------- | ---------------------------------------------------------------------------------- |
+| 200  | Formulaire « Nouveau mot de passe »           | Bon token, pas expiré                                                              |
+| 400  | « Lien invalide ou expiré » (sans formulaire) | Token inconnu, déjà utilisé, remplacé par une demande plus récente, ou plus de 1 h |
+
+### POST /users/reset-password/:token
+
+Envoi du formulaire. Vérifie à nouveau le token, hashe le nouveau mot de passe (bcrypt, 10 tours, comme à l'inscription), vide `resetPasswordToken` et `resetPasswordExpires` (le lien ne sert qu'une fois) et **remplace le `token` de connexion** : les sessions déjà ouvertes sont déconnectées (utile si le compte a été volé).
+
+**Protégée** : non
+
+**Body** (`application/x-www-form-urlencoded`, envoyé par le formulaire HTML) : `password` (non vide)
+
+**Réponse** : une **page HTML**.
+
+| Code | Page                          | Cas                                                                      |
+| ---- | ----------------------------- | ------------------------------------------------------------------------ |
+| 200  | « Mot de passe modifié ✅ »   | Mot de passe changé, l'utilisateur retourne dans l'app pour se connecter |
+| 400  | « Lien invalide ou expiré »   | Mêmes cas que le GET                                                     |
+| 400  | Message d'erreur + formulaire | Mot de passe vide : le lien reste valable, on peut réessayer             |
 
 ### POST /users/signout
 
