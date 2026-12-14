@@ -33,7 +33,7 @@ afterEach(() => jest.clearAllMocks());
 afterAll(closeDatabase);
 
 // Event avec un organisateur connecté
-async function setup({ visibility = 'public' } = {}) {
+async function setup({ visibility = 'public', date } = {}) {
   const { user: organiser, auth: organiserAuth } = await createLoggedUser('token-orga');
   const event = await Event.create({
     title: 'Anniv',
@@ -41,6 +41,7 @@ async function setup({ visibility = 'public' } = {}) {
     format: 'virtual',
     onlineUrl: 'https://visio.test',
     visibility,
+    date,
     organiser: organiser._id,
   });
   await Participant.create({
@@ -189,23 +190,27 @@ describe('POST /events/:id/publications (kind = post)', () => {
 
 describe('POST /events/:id/publications (kind = countdown)', () => {
   it.each(['organiser', 'coorganiser'])('%s publie un compte à rebours', async (role) => {
-    const { event, organiserAuth } = await setup();
+    const date = new Date(Date.now() + 3600000);
+    const { event, organiserAuth } = await setup({ date });
     const auth = role === 'organiser' ? organiserAuth : (await addParticipant(event, role, role)).auth;
-    const countdownTo = new Date(Date.now() + 3600000).toISOString();
-    const body = { kind: 'countdown', countdownTo, countdownText: '  Départ  ' };
+    const body = { kind: 'countdown', countdownText: '  Départ  ' };
+    if (role === 'organiser') body.countdownTo = '2000-01-01';
     const res = await publish(event, auth, body);
     expect(res.statusCode).toBe(201);
-    expect(res.body.publication).toMatchObject({ ...body, countdownText: 'Départ' });
+    expect(res.body.publication).toMatchObject({
+      kind: 'countdown',
+      countdownTo: date.toISOString(),
+      countdownText: 'Départ',
+    });
   });
 
-  it('refuse un invité et une date passée ou invalide', async () => {
-    const { event, organiserAuth } = await setup();
+  it('refuse un invité et un événement dont la date est passée', async () => {
+    const { event, organiserAuth } = await setup({ date: new Date(Date.now() + 3600000) });
     const { auth } = await addParticipant(event, 'guest');
-    const valid = { kind: 'countdown', countdownTo: new Date(Date.now() + 3600000).toISOString() };
-    expect((await publish(event, auth, valid)).statusCode).toBe(403);
-    for (const countdownTo of ['2000-01-01', 'invalide']) {
-      expect((await publish(event, organiserAuth, { ...valid, countdownTo })).statusCode).toBe(400);
-    }
+    const body = { kind: 'countdown' };
+    expect((await publish(event, auth, body)).statusCode).toBe(403);
+    await Event.updateOne({ _id: event._id }, { date: new Date('2000-01-01') });
+    expect((await publish(event, organiserAuth, body)).statusCode).toBe(400);
   });
 });
 
