@@ -59,7 +59,7 @@ Les choix qui ne sont pas évidents en lisant le code, et pourquoi on les a fait
 ## Hébergement sur Render plutôt que Vercel
 
 - **Contexte** : le backend doit être en ligne pour que les camarades testent à distance (lien d'invitation, lien de vérification de l'e-mail qui pointe vers `BACKEND_URL`). Il pourrait aussi accueillir un serveur MCP plus tard.
-- **Décision** : le backend est déployé sur **Render** (offre gratuite, « Web Service » qui lance `npm start`), pas sur Vercel ni sur Netlify.
+- **Décision** : le backend est déployé sur **Render** (offre gratuite, « Web Service » : build `yarn install`, démarrage `yarn start`), pas sur Vercel ni sur Netlify.
 - **Pourquoi** :
   - Render garde le serveur Express allumé, comme en local : le code marche tel quel ;
   - Vercel (comme Netlify) transforme le backend en fonctions _serverless_, démarrées à chaque requête puis coupées :
@@ -73,3 +73,21 @@ Les choix qui ne sont pas évidents en lisant le code, et pourquoi on les a fait
   - 750 heures gratuites par mois : assez pour un seul service ;
   - Atlas doit accepter les connexions de Render (accès réseau `0.0.0.0/0`) ;
   - l'offre gratuite bloque les ports SMTP (25, 465, 587) : Nodemailer + Gmail ne marche plus. Les e-mails partent avec l'**API HTTP de Brevo** (gratuit, 300 e-mails par jour, pas besoin de nom de domaine, juste un expéditeur vérifié). Sans domaine à nous, les e-mails peuvent arriver dans les spams.
+
+## Yarn uniquement (pas npm)
+
+- **Contexte** : le dépôt contenait à la fois `yarn.lock` et `package-lock.json`. Le second n'était plus mis à jour : selon la commande utilisée, chacun n'installait pas les mêmes versions, et Render affichait l'avertissement « package-lock.json found ».
+- **Décision** : l'équipe utilise **seulement yarn** (version 1, installée avec `npm install -g yarn`). `package-lock.json` est supprimé et listé dans `.gitignore`.
+- **Commandes** :
+
+| À faire                                                            | À ne plus faire                      |
+| ------------------------------------------------------------------ | ------------------------------------ |
+| `yarn install`                                                     | `npm install`                        |
+| `yarn add <paquet>` (`yarn add -D <paquet>` pour un outil de test) | `npm install <paquet>`               |
+| `yarn remove <paquet>`                                             | `npm uninstall <paquet>`             |
+| `yarn start`, `yarn test`                                          | `npm start`, `npm test`, `npm run …` |
+
+- **Conséquence** :
+  - `npx` reste autorisé pour lancer un outil sans l'installer (`npx prettier@3 …`) : il ne touche pas aux paquets du projet ;
+  - après un `git pull` qui change `package.json`, relancer `yarn install` ;
+  - si un `package-lock.json` réapparaît (quelqu'un a lancé `npm install`), le supprimer : il est ignoré par Git, mais il ne doit pas servir.

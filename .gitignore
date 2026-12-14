@@ -62,3 +62,6 @@ typings/
 
 # Fichiers temporaires des uploads (routes/upload.js)
 tmp/
+
+# Yarn uniquement (docs/decisions.md)
+package-lock.json
