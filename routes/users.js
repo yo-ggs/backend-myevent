@@ -13,6 +13,7 @@ const htmlPage = require('../modules/htmlPage');
 const User = require('../models/users');
 const cloudinary = require('../config/cloudinary');
 const sendEmail = require('../modules/sendEmail');
+const emailLayout = require('../modules/emailLayout');
 const getUserFromHeaders = require('../modules/auth');
 
 const router = express.Router();
@@ -72,7 +73,12 @@ router.post('/signup', async (req, res) => {
   const { error: emailError } = await sendEmail(
     email,
     'Confirme ton adresse e-mail',
-    `<p>Clique ici pour valider ton compte : <a href="${link}">${link}</a></p>`,
+    emailLayout(
+      'Confirme ton adresse e-mail',
+      'Bienvenue sur MyEvent ! Valide ton adresse pour activer ton compte.',
+      'Valider mon adresse e-mail',
+      link,
+    ),
   );
   if (emailError) {
     console.error('Erreur envoi e-mail de vérification :', emailError);
@@ -131,7 +137,12 @@ router.post('/resend-email', async (req, res) => {
   const { error: emailError } = await sendEmail(
     user.email,
     'Confirme ton adresse e-mail',
-    `<p>Clique ici pour valider ton compte : <a href="${link}">${link}</a></p>`,
+    emailLayout(
+      'Confirme ton adresse e-mail',
+      'Bienvenue sur MyEvent ! Valide ton adresse pour activer ton compte.',
+      'Valider mon adresse e-mail',
+      link,
+    ),
   );
   if (emailError) {
     console.error('Erreur renvoi e-mail de vérification :', emailError);
@@ -379,8 +390,12 @@ router.put('/me/email', async (req, res) => {
   const { error: emailError } = await sendEmail(
     newEmail,
     'Confirme ta nouvelle adresse e-mail',
-    `<p>Clique ici pour utiliser cette adresse sur MyEvent : <a href="${link}">${link}</a></p>
-<p>Ce lien est valable 24 h. Si tu n'as rien demandé, ignore cet e-mail.</p>`,
+    emailLayout(
+      'Confirme ta nouvelle adresse e-mail',
+      "Clique sur le bouton pour utiliser cette adresse sur MyEvent. Ce lien est valable 24 h. Si tu n'as rien demandé, ignore cet e-mail.",
+      'Confirmer cette adresse',
+      link,
+    ),
   );
   if (emailError) {
     console.error('Erreur envoi e-mail de changement d’adresse :', emailError);

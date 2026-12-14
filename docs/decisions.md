@@ -55,3 +55,21 @@ Les choix qui ne sont pas évidents en lisant le code, et pourquoi on les a fait
 - **Contexte** : le driver MongoDB récent charge le module `os` avec un `import()` dynamique, que Jest bloque par défaut. La connexion échouait avec « Missing required sub-document 'driver' ».
 - **Décision** : le script `yarn test` lance Jest avec `node --experimental-vm-modules` (et masque l'avertissement associé).
 - **Conséquence** : toujours lancer les tests avec `yarn test`, pas avec `npx jest` directement.
+
+## Hébergement sur Render plutôt que Vercel
+
+- **Contexte** : le backend doit être en ligne pour que les camarades testent à distance (lien d'invitation, lien de vérification de l'e-mail qui pointe vers `BACKEND_URL`). Il pourrait aussi accueillir un serveur MCP plus tard.
+- **Décision** : le backend est déployé sur **Render** (offre gratuite, « Web Service » qui lance `npm start`), pas sur Vercel ni sur Netlify.
+- **Pourquoi** :
+  - Render garde le serveur Express allumé, comme en local : le code marche tel quel ;
+  - Vercel (comme Netlify) transforme le backend en fonctions _serverless_, démarrées à chaque requête puis coupées :
+    - le `setInterval` de `bin/www` qui crée les rappels ne tournerait jamais (Vercel Cron gratuit : une fois par jour seulement) ;
+    - les envois de fichiers écrivent dans `./tmp/` (`routes/upload.js`, `routes/users.js`, `routes/events.js`), qui n'est pas accessible en écriture : seul `/tmp` l'est ;
+    - un serveur MCP y est possible, mais avec une durée limitée par requête.
+- **Conséquence** :
+  - le service gratuit s'endort après 15 min sans requête : la première requête suivante prend environ une minute (réveiller le serveur avant une démo) ;
+  - il peut redémarrer à tout moment : ne rien garder en mémoire qui doive durer (un futur MCP sera « stateless ») ;
+  - les rappels ne sont créés que lorsque le serveur est réveillé ;
+  - 750 heures gratuites par mois : assez pour un seul service ;
+  - Atlas doit accepter les connexions de Render (accès réseau `0.0.0.0/0`) ;
+  - l'offre gratuite bloque les ports SMTP (25, 465, 587) : Nodemailer + Gmail ne marche plus. Les e-mails partent avec l'**API HTTP de Brevo** (gratuit, 300 e-mails par jour, pas besoin de nom de domaine, juste un expéditeur vérifié). Sans domaine à nous, les e-mails peuvent arriver dans les spams.

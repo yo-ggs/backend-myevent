@@ -33,6 +33,8 @@ const messageSchema = mongoose.Schema({
   },
 });
 
+messageSchema.index({ event: 1, createdAt: -1, _id: -1 });
+
 const Message = mongoose.model('messages', messageSchema);
 
 module.exports = Message;

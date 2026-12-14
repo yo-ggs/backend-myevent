@@ -34,8 +34,8 @@ cp .env.example .env   # puis remplir les valeurs (voir ci-dessous)
 | `CLOUDINARY_CLOUD_NAME` | Nom du compte Cloudinary |
 | `CLOUDINARY_API_KEY` | Clé API Cloudinary |
 | `CLOUDINARY_API_SECRET` | Secret API Cloudinary |
-| `GMAIL_USER` | Adresse Gmail du projet qui envoie les e-mails : validation du compte, changement d'adresse (Nodemailer, `modules/sendEmail.js`) |
-| `GMAIL_APP_PASSWORD` | Mot de passe d'application Google de ce compte (16 lettres, à créer sur https://myaccount.google.com/apppasswords, validation en deux étapes obligatoire). Ce n'est **pas** le mot de passe du compte |
+| `GMAIL_USER` | Adresse Gmail du projet, expéditeur des e-mails : validation du compte, changement d'adresse (`modules/sendEmail.js`). Elle doit être un expéditeur **vérifié** sur Brevo |
+| `BREVO_API_KEY` | Clé API Brevo (Paramètres → SMTP et API → Clés API, accès restreint : « Emails transactionnels » sur « Tous »). Elle expire après 90 jours sans envoi |
 | `BACKEND_URL` | URL de l'API utilisée dans le lien de validation. En local, mettre l'**IP du Mac** (`http://192.168.x.x:3000`, voir `ipconfig getifaddr en0`) et pas `localhost` : le lien est ouvert sur le téléphone, où `localhost` désigne le téléphone lui-même |
 
 Les valeurs ne sont jamais commitées : demande-les à un membre de l'équipe.

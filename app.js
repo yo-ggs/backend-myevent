@@ -12,6 +12,7 @@ var app = express();
 const eventsRouter = require('./routes/events');
 const publicationsRouter = require('./routes/publications');
 const notificationsRouter = require('./routes/notifications');
+const messagesRouter = require('./routes/messages');
 const cors = require('cors');
 app.use(cors());
 
@@ -26,6 +27,7 @@ app.use(fileUpload({ createParentPath: true })); // crée ./tmp automatiquement 
 app.use('/notifications', notificationsRouter);
 app.use('/events', eventsRouter);
 app.use('/', publicationsRouter); // POST/GET /events/:id/publications, DELETE /publications/:id
+app.use('/', messagesRouter);
 app.use('/', indexRouter);
 app.use('/users', usersRouter);
 app.use('/api/upload', uploadRouter);
