@@ -4,6 +4,7 @@
 //   PUT    /publications/:id          modifier son post (texte, lien, photos) — auteur uniquement
 //   DELETE /publications/:id          supprimer une publication et ses images Cloudinary
 //   PUT    /publications/:id/pin      épingler / désépingler un post (un seul par event)
+//   PUT    /publications/:id/vote     voter à un sondage, changer ou retirer son vote
 // Ce routeur est monté sur "/" dans app.js : les chemins ci-dessous sont donc complets.
 const express = require('express');
 const mongoose = require('mongoose');
@@ -17,6 +18,11 @@ const cloudinary = require('../config/cloudinary');
 const router = express.Router();
 
 const MAX_PHOTOS = 4; // même limite que le formulaire du front
+// Sondages : mêmes limites que la fenêtre « Nouveau sondage » du front
+const POLL_QUESTION_MAX = 120;
+const POLL_OPTION_MAX = 60;
+const POLL_OPTIONS_MIN = 2;
+const POLL_OPTIONS_MAX = 20;
 const AUTHOR_FIELDS = 'firstname lastname avatar'; // champs du user renvoyés avec une publication
 
 /* Publier un post ou un compte à rebours dans un event.
@@ -43,11 +49,14 @@ router.post('/events/:id/publications', async (req, res) => {
       });
     }
 
-    const { kind, post, countdownTo, countdownText } = req.body ?? {};
+    const { kind, post, countdownText } = req.body ?? {};
     if (kind === 'countdown') {
-      const target = typeof countdownTo === 'string' ? new Date(countdownTo) : null;
+      const target = access.event.date ? new Date(access.event.date) : null;
       if (!target || !(target.getTime() > Date.now())) {
-        return res.status(400).json({ result: false, error: 'Choisis une date cible dans le futur.' });
+        return res.status(400).json({
+          result: false,
+          error: 'La date de début de l’événement doit être dans le futur.',
+        });
       }
       if (countdownText !== undefined && (typeof countdownText !== 'string' || countdownText.trim().length > 120)) {
         return res.status(400).json({ result: false, error: 'Le texte doit faire 120 caractères maximum.' });
@@ -63,11 +72,61 @@ router.post('/events/:id/publications', async (req, res) => {
       return res.status(201).json({ result: true, publication });
     }
 
+    if (kind === 'poll') {
+      const { poll } = req.body;
+      const question = typeof poll?.question === 'string' ? poll.question.trim() : '';
+      if (!question || question.length > POLL_QUESTION_MAX) {
+        return res.status(400).json({
+          result: false,
+          error: `La question est obligatoire (${POLL_QUESTION_MAX} caractères maximum).`,
+        });
+      }
+      const rawOptions = poll.options;
+      const labels = Array.isArray(rawOptions)
+        ? rawOptions.map((o) => (typeof o?.label === 'string' ? o.label.trim() : ''))
+        : [];
+      const optionsOk =
+        labels.length >= POLL_OPTIONS_MIN &&
+        labels.length <= POLL_OPTIONS_MAX &&
+        labels.every((l) => l && l.length <= POLL_OPTION_MAX) &&
+        new Set(labels.map((l) => l.toLowerCase())).size === labels.length;
+      if (!optionsOk) {
+        return res.status(400).json({
+          result: false,
+          error: `De ${POLL_OPTIONS_MIN} à ${POLL_OPTIONS_MAX} options différentes, ${POLL_OPTION_MAX} caractères maximum.`,
+        });
+      }
+      if (poll.multipleChoice !== undefined && typeof poll.multipleChoice !== 'boolean') {
+        return res
+          .status(400)
+          .json({ result: false, error: 'multipleChoice doit valoir true ou false.' });
+      }
+      let closesAt;
+      if (poll.closesAt !== undefined && poll.closesAt !== null) {
+        closesAt = typeof poll.closesAt === 'string' ? new Date(poll.closesAt) : null;
+        if (!closesAt || !(closesAt.getTime() > Date.now())) {
+          return res
+            .status(400)
+            .json({ result: false, error: 'Choisis une date de clôture dans le futur.' });
+        }
+      }
+      const publication = await Publication.create({
+        event: access.event._id,
+        author: user._id,
+        kind,
+        poll: {
+          question,
+          options: labels.map((label) => ({ label })),
+          multipleChoice: poll.multipleChoice === true,
+          closesAt,
+        },
+      });
+      await publication.populate('author', AUTHOR_FIELDS);
+      return res.status(201).json({ result: true, publication });
+    }
+
     if (kind !== 'post') {
-      const message = kind === 'poll'
-        ? 'Ce type de publication n’est pas encore disponible.'
-        : 'Type de publication invalide.';
-      return res.status(400).json({ result: false, error: message });
+      return res.status(400).json({ result: false, error: 'Type de publication invalide.' });
     }
 
     // 5. Contenu du post : du texte OU au moins une photo (un lien seul ne suffit pas)
@@ -361,6 +420,83 @@ router.put('/publications/:id', async (req, res) => {
   } catch (error) {
     console.error('Erreur modification publication', error.message);
     return res.status(500).json({ result: false, error: 'Impossible de modifier la publication.' });
+  }
+});
+
+/* Voter à un sondage : PUT /publications/:id/vote  (body : { optionIds: [...] })
+   Tout participant qui a accepté l'invitation. Le nouveau choix remplace l'ancien ; [] retire son vote.
+   Choix unique : une option au plus. Sondage clos (closesAt passé) : plus de vote. */
+router.put('/publications/:id/vote', async (req, res) => {
+  try {
+    const user = await getUserFromHeaders(req.headers);
+    if (!user) {
+      return res.status(401).json({ result: false, error: 'Tu dois être connecté pour voter.' });
+    }
+
+    const publication = mongoose.isValidObjectId(req.params.id)
+      ? await Publication.findById(req.params.id)
+      : null;
+    if (!publication) {
+      return res.status(404).json({ result: false, error: 'Publication introuvable.' });
+    }
+
+    const participation = await Participant.findOne({
+      event: publication.event,
+      user: user._id,
+      status: 'accepted',
+    });
+    if (!participation) {
+      return res.status(403).json({
+        result: false,
+        error: 'Seuls les participants qui ont accepté l’invitation peuvent voter.',
+      });
+    }
+
+    if (publication.kind !== 'poll' || !publication.poll) {
+      return res.status(400).json({ result: false, error: 'On ne peut voter qu’à un sondage.' });
+    }
+    const { poll } = publication;
+    if (poll.closesAt && poll.closesAt.getTime() <= Date.now()) {
+      return res.status(400).json({ result: false, error: 'Ce sondage est clos.' });
+    }
+
+    const { optionIds } = req.body ?? {};
+    const existingIds = poll.options.map((o) => String(o._id));
+    const choiceOk =
+      Array.isArray(optionIds) &&
+      optionIds.every((id) => existingIds.includes(String(id))) &&
+      new Set(optionIds.map(String)).size === optionIds.length &&
+      (poll.multipleChoice || optionIds.length <= 1);
+    if (!choiceOk) {
+      return res.status(400).json({ result: false, error: 'Choix invalide pour ce sondage.' });
+    }
+
+    // Mes anciens votes sont retirés, puis remplacés par les options choisies.
+    // Mises à jour atomiques ($pull / $addToSet) : deux personnes qui votent en même temps
+    // ne s'écrasent pas leurs votes.
+    await Publication.updateOne(
+      { _id: publication._id },
+      { $pull: { 'poll.options.$[].votes': user._id } },
+    );
+    if (optionIds.length > 0) {
+      await Publication.updateOne(
+        { _id: publication._id },
+        { $addToSet: { 'poll.options.$[chosen].votes': user._id } },
+        {
+          arrayFilters: [
+            {
+              'chosen._id': { $in: optionIds.map((id) => new mongoose.Types.ObjectId(String(id))) },
+            },
+          ],
+        },
+      );
+    }
+    const updated = await Publication.findById(publication._id).populate('author', AUTHOR_FIELDS);
+
+    return res.json({ result: true, publication: updated });
+  } catch (error) {
+    console.error('Erreur vote sondage', error.message);
+    return res.status(500).json({ result: false, error: 'Impossible d’enregistrer le vote.' });
   }
 });
 

@@ -411,7 +411,7 @@ async function sendOrganiserRequest(event, organiserId, successor, kind) {
 }
 
 const PENDING_ORGANISER_REQUEST =
-  "Une demande pour devenir organisateur est déjà en attente : attends la réponse du coorganisateur.";
+  'Une demande pour devenir organisateur est déjà en attente : attends la réponse du coorganisateur.';
 
 /* Transmettre le rôle d'organisateur à un coorganisateur : envoie une demande.
    Seul l'organisateur le peut ; s'il est accepté, il devient coorganisateur. Seul rôle accepté : « organiser ». */
@@ -997,7 +997,7 @@ router.get('/explore', async (req, res) => {
       visibleEvents.push({ visibility: 'private', _id: { $in: invitedEventIds } });
     }
 
-    const filters = { $or: visibleEvents };
+    const filters = { $or: visibleEvents, date: { $gt: new Date() } };
     if (q?.trim()) {
       const match = { $regex: escapeExploreSearch(q.trim()), $options: 'i' };
       filters.$and = [{ $or: [{ title: match }, { type: { ...match, $nin: TYPES } }] }];
@@ -1015,7 +1015,9 @@ router.get('/explore', async (req, res) => {
         $options: 'i',
       };
     }
-    if (hasDate) filters.date = { $gte: start, $lt: end };
+    if (hasDate) {
+      Object.assign(filters.date, { $gte: start, $lt: end });
+    }
     if (origin) {
       filters.location = {
         $near: {
