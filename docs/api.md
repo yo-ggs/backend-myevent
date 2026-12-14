@@ -32,7 +32,9 @@ URL de base en local : `http://localhost:3000`
 | GET     | `/users/search`                              | Chercher des users par prénom ou nom (écran Inviter)                             | Oui      | ✅                     |
 | POST    | `/events`                                    | Créer un event                                                                   | Oui      | ✅                     |
 | POST    | `/events/:eventId/join`                      | Rejoindre un event public                                                        | Oui      | ✅                     |
-| PUT     | `/events/:eventId/participants/:userId/role` | Transmettre le rôle d'organisateur à un coorganisateur (`{ role: "organiser" }`) | Oui      | ✅                     |
+| PUT     | `/events/:eventId/participants/:userId/role` | Demander à un coorganisateur de devenir organisateur (`{ role: "organiser" }`) | Oui      | ✅                     |
+| PUT     | `/events/:eventId/organiser-request`         | Répondre à la demande « devenir organisateur » (`{ accept: true \| false }`)    | Oui      | ✅                     |
+| DELETE  | `/events/:eventId/organiser-request`         | Annuler la demande « devenir organisateur » en attente (organisateur)            | Oui      | ✅                     |
 | POST    | `/events/:eventId/coorganisers`              | Envoyer des demandes de coorganisation (organisateur)                            | Oui      | ✅                     |
 | DELETE  | `/events/:eventId/coorganisers/:userId`      | Retirer un coorganisateur, se retirer soi-même ou annuler une demande            | Oui      | ✅                     |
 | PUT     | `/events/:eventId/coorganiser-request`       | Répondre à une demande de coorganisation : `both`, `guest` ou `decline`          | Oui      | ✅                     |
@@ -698,12 +700,32 @@ Rôles : l'`organiser` fait tout ; un coorganisateur (`coorganisateur`) fait tou
 
 Rôles possibles dans `participants.role` : `organiser`, `coorganiser`, `guest` (l'ancien rôle `editor` est supprimé : éditeur = invité ; `admin` est renommé `coorganiser`).
 
-**POST /events/:eventId/coorganisers** (organisateur) — body `{ "userIds": ["..."] }`. Chaque user reçoit une notification `coorganiserRequest` ; sa ligne `participants` passe à `coorganiserRequest: true` (créée en `guest` / `invited` s'il n'était pas invité). Réponse : `{ result, requested, alreadyCoorganisers, alreadyRequested }`. Erreurs : 400 (userIds vide), 401, 403 (pas organisateur), 404.
+**POST /events/:eventId/coorganisers** (organisateur) — body `{ "userIds": ["..."] }`. Chaque user reçoit une notification `coorganiserRequest` ; sa ligne `participants` passe à `coorganiserRequest: true` (créée en `guest` / `invited` s'il n'était pas invité). `statusBeforeRequest` garde le statut de l'invitation au moment de la demande (`invited`, `accepted` ou `null`). Une invitation sans réponse est remplacée par la demande : sa notification `invitation` est supprimée. Réponse : `{ result, requested, alreadyCoorganisers, alreadyRequested }`. Erreurs : 400 (userIds vide), 401, 403 (pas organisateur), 404.
 
-**DELETE /events/:eventId/coorganisers/:userId** — l'organisateur retire un coorganisateur (→ `guest`) ou annule une demande (si l'invitation n'était pas acceptée, elle est supprimée) ; un coorganisateur peut seulement se retirer lui-même. Erreurs : 400 (pas coorganisateur), 401, 403, 404.
+**DELETE /events/:eventId/coorganisers/:userId** — l'organisateur retire un coorganisateur (→ `guest`) ou annule une demande (si l'invitation est venue avec la demande et n'était pas acceptée, elle est supprimée ; si la personne était invitée avant la demande, `statusBeforeRequest: "invited"`, elle retrouve son invitation et sa notification `invitation`) ; un coorganisateur peut seulement se retirer lui-même. Erreurs : 400 (pas coorganisateur), 401, 403, 404.
 
-**PUT /events/:eventId/coorganiser-request** (la personne qui a reçu la demande) — body `{ "choice": "both" | "guest" | "decline" }` : invité + coorganisateur, invité seulement, ou refuser les deux (si l'invitation n'était pas acceptée, la participation est supprimée ; sinon on reste invité). Réponse : `{ result, role, status }`. Erreurs : 400 (choix invalide), 401, 404 (pas de demande en attente).
+**PUT /events/:eventId/coorganiser-request** (la personne qui a reçu la demande) — body `{ "choice": "both" | "guest" | "decline" }` : invité + coorganisateur, invité seulement, ou refuser les deux (si l'invitation n'était pas acceptée, la participation est supprimée ; sinon on reste invité). Une personne qui avait déjà accepté son invitation (`statusBeforeRequest: "accepted"`) ne voit que « Coorganisateur » (`both`) et « Refuser d'être coorganisateur » (`decline`) ; une personne invitée sans réponse (`"invited"`) voit les 3 choix avec le message « Tu avais déjà reçu une invitation à cet événement ». Réponse : `{ result, role, status }`. Erreurs : 400 (choix invalide), 401, 404 (pas de demande en attente).
 
-**GET /notifications** — une notification `coorganiserRequest` contient aussi `requestPending` (la demande attend une réponse) et `participantRole` (rôle actuel, `null` si plus dans l'event).
+**GET /notifications** — une notification `coorganiserRequest` contient aussi `requestPending` (la demande attend une réponse), `participantRole` (rôle actuel, `null` si plus dans l'event) , `statusBeforeRequest` (`invited`, `accepted` ou `null` : statut de l'invitation au moment de la demande) et `invitedAt` (date d'envoi de l'invitation sans réponse remplacée par la demande, sinon `null`).
 
 **GET /events/:eventId/participants** — chaque ligne contient aussi `coorganiserRequest`.
+
+**DELETE /events/:eventId/participation** (quitter l'event) — la ligne `participants` du user connecté est supprimée. Un invité ou un coorganisateur quitte sans body. L'organisateur doit transmettre son rôle : body `{ "newOrganiserId": "..." }`, l'id d'un coorganisateur qui a accepté. Il ne quitte pas tout de suite : le coorganisateur reçoit une demande « devenir organisateur » (`organiserRequest: "leave"`), et l'organisateur quitte quand elle est acceptée. Réponse : `{ result, requested: true }`. Erreurs : 400 (successeur qui n'est pas coorganisateur), 401, 403 (organisateur sans `newOrganiserId`), 404, 409 (une demande est déjà en attente).
+
+### Devenir organisateur
+
+**PUT /events/:eventId/participants/:userId/role** (organisateur) — body `{ "role": "organiser" }`. Envoie au coorganisateur une demande « devenir organisateur » (`organiserRequest: "transfer"` sur sa ligne `participants`, notification `organiserRequest`). Rien ne change tant qu'il n'a pas répondu. Une seule demande en attente par event. Réponse : `{ result, requested: true }`. Erreurs : 400 (rôle invalide, pas coorganisateur), 401, 403 (pas organisateur), 404, 409 (une demande est déjà en attente).
+
+**PUT /events/:eventId/organiser-request** (le coorganisateur qui a reçu la demande) — body `{ "accept": true | false }`.
+- `true` : il devient `organiser` (et `events.organiser`). L'ancien organisateur devient `coorganiser` (demande `transfer`) ou quitte l'event (demande `leave`), et reçoit une notification `organiserRequestAccepted`.
+- `false` : la demande est effacée, l'organisateur reçoit une notification `organiserRequestDeclined`.
+
+Réponse : `{ result, role }`. Erreurs : 400 (`accept` manquant), 401, 404 (pas de demande en attente).
+
+**DELETE /events/:eventId/organiser-request** (organisateur) — annule la demande en attente : `organiserRequest` est remis à `null` et la notification `organiserRequest` du coorganisateur est supprimée. Réponse : `{ result }`. Erreurs : 401, 403 (pas organisateur), 404 (event introuvable, aucune demande en attente).
+
+Si le coorganisateur choisi est retiré, se retire ou quitte l'event, sa demande en attente tombe.
+
+**GET /notifications** — une notification `organiserRequest` contient aussi `requestPending` (seule la plus récente d'un event peut être en attente), `requestKind` (`transfer` ou `leave` tant qu'elle est en attente) et `participantRole`. Une notification `organiserRequestDeclined` contient `otherCoorganisers` : le nombre de coorganisateurs restants, sans compter celui qui a refusé. L'event des notifications contient `title`, `date` et `visibility`.
+
+**GET /events/:eventId/participants** — chaque ligne contient aussi `organiserRequest`.

@@ -41,8 +41,10 @@ MongoDB Atlas, manipulée avec Mongoose. Le schéma de référence (avec les rel
 | `events.visibility` | `public`, `private` |
 | `participants.role` | `organiser` (un seul par event, le même que `events.organiser`), `coorganiser`, `guest`. Les anciens rôles `admin` et `editor` ont été remplacés par `coorganiser` |
 | `participants.status` | `invited`, `accepted`, `declined` |
+| `participants.statusBeforeRequest` | `invited`, `accepted`, `null` : statut de l'invitation au moment d'une demande de coorganisation |
+| `participants.organiserRequest` | `transfer`, `leave`, `null` : demande « devenir organisateur » en attente, sur la ligne du coorganisateur choisi (une seule par event) |
 | `publications.kind` | `post`, `poll`, `countdown` |
-| `notifications.type` | `invitation`, `joined`, `reminder`, `message` |
+| `notifications.type` | `invitation`, `joined`, `reminder`, `message`, `coorganiserRequest`, `organiserRequest`, `organiserRequestAccepted`, `organiserRequestDeclined` |
 | `media.resourceType` | `image`, `video` |
 
 Le front doit envoyer exactement ces valeurs, sinon Mongoose refuse le document.

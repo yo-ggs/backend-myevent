@@ -60,13 +60,51 @@ describe('DELETE /events/:id/participation', () => {
     expect(await Participant.findOne({ event: event._id, user: user._id })).toBeNull();
   });
 
-  it("l'organisateur ne peut pas quitter son propre event (403) : il doit le supprimer", async () => {
+  it("l'organisateur sans successeur ne peut pas quitter (403) : il doit transmettre son rôle ou supprimer l'event", async () => {
     const { event, organiser, organiserAuth } = await setup();
 
     const res = await leave(event, organiserAuth);
 
     expect(res.statusCode).toBe(403);
     expect(await Participant.findOne({ event: event._id, user: organiser._id })).not.toBeNull();
+  });
+
+  it("l'organisateur qui quitte envoie une demande au coorganisateur : il reste jusqu'à l'acceptation", async () => {
+    const { event, organiser, organiserAuth } = await setup();
+    const { user: coorga } = await addParticipant(event, 'token-coorga', 'coorganiser');
+
+    const res = await request(app)
+      .delete(`/events/${event._id}/participation`)
+      .set(organiserAuth)
+      .send({ newOrganiserId: String(coorga._id) });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({ result: true, requested: true });
+    expect(await Participant.findOne({ event: event._id, user: organiser._id })).toMatchObject({
+      role: 'organiser',
+    });
+    expect(await Participant.findOne({ event: event._id, user: coorga._id })).toMatchObject({
+      role: 'coorganiser',
+      organiserRequest: 'leave',
+    });
+    expect(String((await Event.findById(event._id)).organiser)).toBe(String(organiser._id));
+  });
+
+  it("successeur qui n'est pas coorganisateur → 400, rien ne change", async () => {
+    const { event, organiser, organiserAuth } = await setup();
+    const { user: guest } = await addParticipant(event, 'token-guest');
+
+    const res = await request(app)
+      .delete(`/events/${event._id}/participation`)
+      .set(organiserAuth)
+      .send({ newOrganiserId: String(guest._id) });
+
+    expect(res.statusCode).toBe(400);
+    expect(await Participant.findOne({ event: event._id, user: organiser._id })).toMatchObject({
+      role: 'organiser',
+    });
+    expect((await Participant.findOne({ event: event._id, user: guest._id })).role).toBe('guest');
+    expect(String((await Event.findById(event._id)).organiser)).toBe(String(organiser._id));
   });
 
   it('ne supprime que sa propre participation', async () => {

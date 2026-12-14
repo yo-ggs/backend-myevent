@@ -342,7 +342,7 @@ router.get('/:id/participants', async (req, res) => {
 
     const participants = await Participant.find({ event: event._id })
       .populate('user', 'firstname lastname avatar') // jamais email, token, password
-      .select('user role status coorganiserRequest');
+      .select('user role status coorganiserRequest organiserRequest');
 
     return res.json({ result: true, participants });
   } catch (error) {
@@ -379,8 +379,33 @@ async function loadUserAndEvent(req, res) {
   return { user, event };
 }
 
-/* Transmettre le rôle d'organisateur à un coorganisateur.
-   Seul l'organisateur le peut ; il devient coorganisateur. Seul rôle accepté : « organiser ». */
+/* Demande « devenir organisateur » envoyée à un coorganisateur (successor = sa ligne participants).
+   kind : 'transfer' (l'organisateur deviendra coorganisateur) ou 'leave' (il quittera l'event).
+   Rien ne change tant que le coorganisateur n'a pas accepté (PUT /:id/organiser-request).
+   Renvoie false si une demande est déjà en attente pour cet event. */
+async function sendOrganiserRequest(event, organiserId, successor, kind) {
+  const alreadyPending = await Participant.exists({
+    event: event._id,
+    organiserRequest: { $ne: null },
+  });
+  if (alreadyPending) return false;
+
+  successor.organiserRequest = kind;
+  await successor.save();
+  await Notification.create({
+    recipient: successor.user,
+    sender: organiserId,
+    event: event._id,
+    type: 'organiserRequest',
+  });
+  return true;
+}
+
+const PENDING_ORGANISER_REQUEST =
+  "Une demande pour devenir organisateur est déjà en attente : attends la réponse du coorganisateur.";
+
+/* Transmettre le rôle d'organisateur à un coorganisateur : envoie une demande.
+   Seul l'organisateur le peut ; s'il est accepté, il devient coorganisateur. Seul rôle accepté : « organiser ». */
 router.put('/:id/participants/:userId/role', async (req, res) => {
   try {
     const loaded = await loadUserAndEvent(req, res);
@@ -416,17 +441,114 @@ router.put('/:id/participants/:userId/role', async (req, res) => {
       });
     }
 
-    target.role = 'organiser';
-    me.role = 'coorganiser';
+    if (!(await sendOrganiserRequest(event, user._id, target, 'transfer'))) {
+      return res.status(409).json({ result: false, error: PENDING_ORGANISER_REQUEST });
+    }
+    return res.json({ result: true, requested: true });
+  } catch (error) {
+    return res.status(500).json({ result: false, error: error.message });
+  }
+});
+
+/* Annuler la demande « devenir organisateur » en attente (organisateur seulement).
+   La demande est effacée et sa notification disparaît chez le coorganisateur. */
+router.delete('/:id/organiser-request', async (req, res) => {
+  try {
+    const loaded = await loadUserAndEvent(req, res);
+    if (!loaded) return;
+    const { user, event } = loaded;
+
+    const me = await findMyParticipation(event, user);
+    if (!me || me.role !== 'organiser') {
+      return res
+        .status(403)
+        .json({ result: false, error: "Seul l'organisateur peut annuler sa demande." });
+    }
+
+    const target = await Participant.findOne({
+      event: event._id,
+      organiserRequest: { $ne: null },
+    });
+    if (!target) {
+      return res
+        .status(404)
+        .json({ result: false, error: 'Aucune demande pour devenir organisateur en attente.' });
+    }
+
+    target.organiserRequest = null;
     await target.save();
+    await Notification.deleteMany({
+      recipient: target.user,
+      event: event._id,
+      type: 'organiserRequest',
+    });
+    return res.json({ result: true });
+  } catch (error) {
+    return res.status(500).json({ result: false, error: error.message });
+  }
+});
+
+/* Répondre à une demande « devenir organisateur » (le coorganisateur qui l'a reçue).
+   Body : { accept: true | false }
+   - true  → il devient organisateur (et events.organiser) ; l'ancien organisateur devient
+             coorganisateur ('transfer') ou quitte l'event ('leave'), et reçoit « organiserRequestAccepted »
+   - false → la demande est effacée ; l'organisateur reçoit « organiserRequestDeclined » */
+router.put('/:id/organiser-request', async (req, res) => {
+  try {
+    const loaded = await loadUserAndEvent(req, res);
+    if (!loaded) return;
+    const { user, event } = loaded;
+
+    const { accept } = req.body ?? {};
+    if (typeof accept !== 'boolean') {
+      return res.status(400).json({ result: false, error: 'accept doit valoir true ou false.' });
+    }
+
+    const me = await Participant.findOne({ event: event._id, user: user._id });
+    if (!me?.organiserRequest) {
+      return res
+        .status(404)
+        .json({ result: false, error: 'Aucune demande pour devenir organisateur en attente.' });
+    }
+
+    const kind = me.organiserRequest;
+    const oldOrganiser = await Participant.findOne({ event: event._id, role: 'organiser' });
+    me.organiserRequest = null;
+
+    if (!accept) {
+      await me.save();
+      if (oldOrganiser) {
+        await Notification.create({
+          recipient: oldOrganiser.user,
+          sender: user._id,
+          event: event._id,
+          type: 'organiserRequestDeclined',
+        });
+      }
+      return res.json({ result: true, role: me.role });
+    }
+
+    me.role = 'organiser';
     await me.save();
     // Le nouvel organisateur devient aussi l'organisateur de l'event (il pourra le supprimer)
-    await Event.updateOne({ _id: event._id }, { organiser: target.user });
-    return res.json({
-      result: true,
-      participant: { user: target.user, role: target.role },
-      myRole: me.role,
-    });
+    await Event.updateOne({ _id: event._id }, { organiser: me.user });
+
+    if (oldOrganiser) {
+      if (kind === 'leave') {
+        await Participant.deleteOne({ _id: oldOrganiser._id });
+      } else {
+        oldOrganiser.role = 'coorganiser';
+        await oldOrganiser.save();
+      }
+      await Notification.create({
+        recipient: oldOrganiser.user,
+        sender: user._id,
+        event: event._id,
+        type: 'organiserRequestAccepted',
+      });
+    }
+
+    return res.json({ result: true, role: me.role });
   } catch (error) {
     return res.status(500).json({ result: false, error: error.message });
   }
@@ -484,6 +606,17 @@ router.post('/:id/coorganisers', async (req, res) => {
 
       if (participation) {
         participation.coorganiserRequest = true;
+        // Une invitation refusée ne compte pas : la personne est réinvitée avec la demande
+        participation.statusBeforeRequest =
+          participation.status === 'declined' ? null : participation.status;
+        // Invitation sans réponse : la demande la remplace, sa notif disparaît
+        if (participation.status === 'invited') {
+          await Notification.deleteMany({
+            recipient: userId,
+            event: event._id,
+            type: 'invitation',
+          });
+        }
         if (participation.status === 'declined') participation.status = 'invited';
         await participation.save();
       } else {
@@ -552,23 +685,34 @@ router.delete('/:id/coorganisers/:userId', async (req, res) => {
       });
     }
 
-    // Coorganisateur → redevient invité
+    // Coorganisateur → redevient invité (sa demande « devenir organisateur » en attente tombe)
     if (target.role === 'coorganiser') {
       target.role = 'guest';
+      target.organiserRequest = null;
       await target.save();
       return res.json({ result: true, participant: { user: target.user, role: target.role } });
     }
 
-    // Demande en attente → annulée (et l'invitation aussi si la personne n'a pas encore répondu)
+    // Demande en attente → annulée. L'invitation aussi si elle est venue avec la demande
+    // et que la personne n'a pas encore répondu. Invitée avant la demande : elle retrouve
+    // son invitation et sa notif (supprimée quand la demande l'a remplacée).
     if (target.coorganiserRequest) {
       await Notification.deleteMany({
         recipient: target.user,
         event: event._id,
         type: 'coorganiserRequest',
       });
-      if (target.status === 'invited') {
+      if (target.status === 'invited' && target.statusBeforeRequest !== 'invited') {
         await Participant.deleteOne({ _id: target._id });
         return res.json({ result: true, participant: null });
+      }
+      if (target.status === 'invited' && target.statusBeforeRequest === 'invited') {
+        await Notification.create({
+          recipient: target.user,
+          sender: user._id,
+          event: event._id,
+          type: 'invitation',
+        });
       }
       target.coorganiserRequest = false;
       await target.save();
@@ -587,8 +731,11 @@ router.delete('/:id/coorganisers/:userId', async (req, res) => {
    Body : { choice } :
    - 'both'    → invité + coorganisateur (invitation acceptée, rôle admin)
    - 'guest'   → invité seulement (invitation acceptée, rôle guest)
-   - 'decline' → refuse les deux : si l'invitation n'était pas encore acceptée, elle est supprimée ;
-                 si la personne participait déjà, elle reste invitée */
+   - 'decline' → refuse les deux : si l'invitation n'était pas encore acceptée, elle est supprimée
+                 (une invitation sans réponse est remplacée par la demande) ;
+                 si la personne participait déjà, elle reste invitée
+   Invitation déjà acceptée avant la demande (statusBeforeRequest 'accepted') :
+   l'app ne propose que 'both' (« Coorganisateur ») et 'decline'. */
 const COORGANISER_CHOICES = ['both', 'guest', 'decline'];
 
 router.put('/:id/coorganiser-request', async (req, res) => {
@@ -612,6 +759,7 @@ router.put('/:id/coorganiser-request', async (req, res) => {
     const wasAccepted = participation.status === 'accepted';
 
     if (choice === 'decline') {
+      // Pas encore accepté : refuser retire tout (la demande remplaçait l'invitation)
       if (!wasAccepted) {
         await Participant.deleteOne({ _id: participation._id });
         return res.json({ result: true, role: null, status: null });
@@ -1159,12 +1307,37 @@ router.delete('/:id/participation', async (req, res) => {
         .json({ result: false, error: 'Tu ne fais pas partie de cet événement.' });
     }
     if (participation.role === 'organiser') {
-      return res.status(403).json({
-        result: false,
-        error: "L'organisateur ne peut pas quitter son événement : il peut le supprimer.",
-      });
+      // L'organisateur part seulement s'il transmet son rôle à un coorganisateur :
+      // on lui envoie une demande, et l'organisateur quitte quand elle est acceptée
+      const { newOrganiserId } = req.body ?? {};
+      if (!newOrganiserId) {
+        return res.status(403).json({
+          result: false,
+          error:
+            "Pour quitter l'événement, transmets d'abord ton rôle à un coorganisateur (ou supprime l'événement).",
+        });
+      }
+      const successor = mongoose.isValidObjectId(newOrganiserId)
+        ? await Participant.findOne({
+            event: event._id,
+            user: newOrganiserId,
+            role: 'coorganiser',
+            status: 'accepted',
+          })
+        : null;
+      if (!successor) {
+        return res.status(400).json({
+          result: false,
+          error: "Le rôle d'organisateur se transmet à un coorganisateur de l'événement.",
+        });
+      }
+      if (!(await sendOrganiserRequest(event, user._id, successor, 'leave'))) {
+        return res.status(409).json({ result: false, error: PENDING_ORGANISER_REQUEST });
+      }
+      return res.json({ result: true, requested: true });
     }
 
+    // Un coorganisateur qui part : sa demande « devenir organisateur » en attente tombe avec sa ligne
     await Participant.deleteOne({ _id: participation._id });
     return res.json({ result: true });
   } catch (error) {
