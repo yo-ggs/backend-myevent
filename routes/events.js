@@ -228,6 +228,11 @@ router.post('/', async (req, res) => {
 
 // Rôles qui ont le droit d'inviter (et de modifier l'event)
 const ROLES_QUI_GERENT = ['organiser', 'coorganiser'];
+const EVENT_FINISHED_MESSAGE = 'Cet événement est terminé.';
+
+function isEventFinished(event) {
+  return event?.date != null && new Date(event.date).getTime() <= Date.now();
+}
 
 /* Inviter des users : crée leurs lignes participants (status = invited) et leur envoie une notification.
    Le routeur est monté sur /events dans app.js : ce chemin donne donc POST /events/:id/invite */
@@ -258,6 +263,10 @@ router.post('/:id/invite', async (req, res) => {
         result: false,
         error: "Seuls l'organisateur et les coorganisateurs peuvent inviter.",
       });
+    }
+
+    if (isEventFinished(event)) {
+      return res.status(409).json({ result: false, error: EVENT_FINISHED_MESSAGE });
     }
 
     // 4. La liste des users à inviter : un tableau d'ids, non vide
@@ -575,6 +584,10 @@ router.post('/:id/coorganisers', async (req, res) => {
       });
     }
 
+    if (isEventFinished(event)) {
+      return res.status(409).json({ result: false, error: EVENT_FINISHED_MESSAGE });
+    }
+
     const { userIds } = req.body ?? {};
     if (!Array.isArray(userIds) || userIds.length === 0) {
       return res
@@ -769,6 +782,10 @@ router.put('/:id/coorganiser-request', async (req, res) => {
       return res.json({ result: true, role: participation.role, status: participation.status });
     }
 
+    if (isEventFinished(event)) {
+      return res.status(409).json({ result: false, error: EVENT_FINISHED_MESSAGE });
+    }
+
     participation.coorganiserRequest = false;
     participation.status = 'accepted';
     if (choice === 'both') participation.role = 'coorganiser';
@@ -830,6 +847,11 @@ router.put('/:id/participation', async (req, res) => {
         return participant;
       }
 
+      if (status === 'accepted') {
+        const event = await Event.findById(id).select('date').session(session);
+        if (isEventFinished(event)) return 'finished';
+      }
+
       participant.status = status;
       await participant.save({ session });
 
@@ -856,6 +878,10 @@ router.put('/:id/participation', async (req, res) => {
 
       return participant;
     });
+
+    if (participant === 'finished') {
+      return res.status(409).json({ result: false, error: EVENT_FINISHED_MESSAGE });
+    }
 
     if (!participant) {
       return res.status(404).json({
@@ -1064,6 +1090,7 @@ router.get('/:id', async (req, res) => {
     return res.json({
       result: true,
       event: eventData,
+      isFinished: isEventFinished(event),
       myRole,
       myStatus,
       participants,
@@ -1366,6 +1393,10 @@ router.post('/:id/join', async (req, res) => {
       return res
         .status(403)
         .json({ result: false, error: 'Cet event est privé : il faut une invitation.' });
+    }
+
+    if (isEventFinished(event)) {
+      return res.status(409).json({ result: false, error: EVENT_FINISHED_MESSAGE });
     }
 
     // Déjà une ligne participants (invité, accepté ou refusé) → 409

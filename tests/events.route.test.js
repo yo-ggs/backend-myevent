@@ -175,6 +175,24 @@ describe('POST /events', () => {
     }
   });
 
+  it('un événement terminé reste consultable et refuse invitations et inscriptions', async () => {
+    const { user: organiser, auth: organiserAuth } = await createLoggedUser('past-organiser');
+    const { user: guest, auth } = await createLoggedUser('past-guest');
+    const event = await Event.create({ ...newEvent, date: new Date('2000-01-01'), organiser: organiser._id });
+    await Participant.create({ event: event._id, user: organiser._id, role: 'organiser', status: 'accepted' });
+    const detail = await request(app).get(`/events/${event._id}`);
+    expect(detail.statusCode).toBe(200);
+    expect(detail.body.isFinished).toBe(true);
+    expect((await request(app).post(`/events/${event._id}/join`).set(auth)).statusCode).toBe(409);
+    const invite = await request(app).post(`/events/${event._id}/invite`)
+      .set(organiserAuth).send({ userIds: [guest._id] });
+    expect(invite.statusCode).toBe(409);
+    await Participant.create({ event: event._id, user: guest._id, role: 'guest', status: 'invited' });
+    const accept = await request(app).put(`/events/${event._id}/participation`)
+      .set(auth).send({ status: 'accepted' });
+    expect(accept.statusCode).toBe(409);
+  });
+
   describe('POST /events/:eventId/join', () => {
     it("ajoute l'utilisateur à un event public", async () => {
       const { user: organiser } = await createLoggedUser('organiser');
