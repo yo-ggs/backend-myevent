@@ -30,6 +30,9 @@ URL de base en local : `http://localhost:3000`
 | GET | `/users/me` | Infos du user connecté (`isVerified`, compteurs du Profil `stats`, `pendingEmail`) | Oui | ✅ |
 | POST | `/users/signin` | Se connecter | Non | ✅ |
 | POST | `/users/signout` | Se déconnecter (remplace le token) | Oui | ✅ |
+| POST | `/users/forgot-password` | Mot de passe oublié : envoie un lien valable 1 h | Non | ✅ |
+| GET | `/users/reset-password/:token` | Formulaire « nouveau mot de passe » (lien reçu par e-mail) | Non | ✅ |
+| POST | `/users/reset-password/:token` | Enregistrer le nouveau mot de passe (envoi du formulaire) | Non | ✅ |
 | GET | `/users/search` | Chercher des users par prénom ou nom (écran Inviter) | Oui | ✅ |
 | PUT | `/users/me` | Modifier son prénom et son nom | Oui | ✅ |
 | PUT | `/users/me/avatar` | Changer sa photo de profil (Cloudinary) | Oui | ✅ |
@@ -40,6 +43,7 @@ URL de base en local : `http://localhost:3000`
 | POST | `/events` | Créer un event | Oui | ✅ |
 | POST | `/events/:eventId/join` | Rejoindre un event public | Oui | ✅ |
 | POST | `/events/join/:inviteToken` | Rejoindre un event avec son lien d'invitation (devient invité) | Oui | ✅ |
+| GET | `/join/:token` | Page web du lien d'invitation partagé : bouton qui ouvre l'app | Non | ✅ |
 | POST | `/events/:eventId/invite` | Inviter des users (lignes participants + notifications) | Oui | ✅ |
 | GET | `/events/:eventId/participants` | Liste des participants d'un event (organisateur, coorganisateurs) | Oui | ✅ |
 | PUT | `/events/:eventId/participants/:userId/role` | Demander à un coorganisateur de devenir organisateur (`{ role: "organiser" }`) | Oui | ✅ |
@@ -388,6 +392,58 @@ L'e-mail, le mot de passe et le token ne sont jamais renvoyés.
 | ---- | ------------------------------------- |
 | 401  | Email inconnu ou mauvais mot de passe |
 
+### POST /users/forgot-password
+
+Lien « Mot de passe oublié ? » de l'écran « Se connecter ». Si un compte a cette adresse : crée un `resetPasswordToken` valable **1 h** (`resetPasswordExpires`) et envoie le lien `GET /users/reset-password/:token` par e-mail (`modules/sendEmail.js`, mis en forme par `modules/emailLayout.js`). Une nouvelle demande remplace la précédente : seul le dernier lien marche.
+
+**Même réponse si l'adresse est inconnue** (aucun e-mail n'est envoyé) : on ne révèle pas qui a un compte. L'app affiche toujours « Si un compte existe pour cette adresse, tu vas recevoir un e-mail. »
+
+**Protégée** : non
+
+**Body** (JSON) : `email` (cherché en minuscules, sans espaces)
+
+**Réponse 200**
+
+```json
+{ "result": true }
+```
+
+**Erreurs**
+
+| Code | Body                                                               | Cas                          |
+| ---- | ------------------------------------------------------------------ | ---------------------------- |
+| 400  | `{ "result": false, "error": "Email obligatoire." }`               | `email` absent ou vide       |
+| 500  | `{ "result": false, "error": "L'e-mail n'a pas pu être envoyé." }` | Échec de l'envoi de l'e-mail |
+
+### GET /users/reset-password/:token
+
+Lien reçu par e-mail. Si le token existe et n'a pas expiré : renvoie une page avec un formulaire `<form method="POST">` (champ `password`) qui envoie vers `POST /users/reset-password/:token`.
+
+**Protégée** : non (ouverte depuis l'e-mail, dans le navigateur)
+
+**Réponse** : une **page HTML** (`modules/htmlPage.js`), comme `GET /users/confirm-email/:token`.
+
+| Code | Page                                          | Cas                                                                                |
+| ---- | --------------------------------------------- | ---------------------------------------------------------------------------------- |
+| 200  | Formulaire « Nouveau mot de passe »           | Bon token, pas expiré                                                              |
+| 400  | « Lien invalide ou expiré » (sans formulaire) | Token inconnu, déjà utilisé, remplacé par une demande plus récente, ou plus de 1 h |
+
+### POST /users/reset-password/:token
+
+Envoi du formulaire. Vérifie à nouveau le token, hashe le nouveau mot de passe (bcrypt, 10 tours, comme à l'inscription), vide `resetPasswordToken` et `resetPasswordExpires` (le lien ne sert qu'une fois) et **remplace le `token` de connexion** : les sessions déjà ouvertes sont déconnectées (utile si le compte a été volé).
+
+**Protégée** : non
+
+**Body** (`application/x-www-form-urlencoded`, envoyé par le formulaire HTML) : `password` (non vide)
+
+**Réponse** : une **page HTML**.
+
+| Code | Page                          | Cas                                                                      |
+| ---- | ----------------------------- | ------------------------------------------------------------------------ |
+| 200  | « Mot de passe modifié ✅ »   | Mot de passe changé, l'utilisateur retourne dans l'app pour se connecter |
+| 400  | « Lien invalide ou expiré »   | Mêmes cas que le GET                                                     |
+| 400  | Message d'erreur + formulaire | Mot de passe vide : le lien reste valable, on peut réessayer             |
+
 ### POST /users/signout
 
 Déconnexion : remplace le token du user par un nouveau. L'ancien token ne marche plus (toutes les routes protégées répondent 401 avec lui), même s'il a été copié ailleurs. Le nouveau token n'est pas renvoyé : le user le récupère à sa prochaine connexion (`POST /users/signin` renvoie toujours le token en base).
@@ -511,6 +567,21 @@ Si l'utilisateur a déjà une entrée `participants` pour cet event :
 | 401  | Non connecté |
 | 404  | Lien d'invitation inconnu (`"Ce lien d'invitation n'est pas valide."`) |
 | 409  | Event terminé (`"Cet événement est terminé."`) |
+
+### GET /join/:token
+
+Lien d'invitation partagé depuis l'écran « Inviter » de l'app : `/join/<inviteToken>?app=<lien vers l'app>`. Les messageries ne rendent cliquables que les liens `https` : le lien arrive sur cette page, dont le bouton « Ouvrir dans myEvent » ouvre l'app sur l'écran Join. C'est l'app qui appelle ensuite `POST /events/join/:inviteToken`.
+
+**Protégée** : non (ouverte dans le navigateur depuis une messagerie)
+
+**Paramètre `app`** (facultatif) : le lien vers l'app, créé par l'app avec `Linking.createURL`. Accepté seulement s'il commence par `exp://` (Expo Go) ou `myevent://` (app installée) et ne contient ni guillemet, ni espace, ni `<` `>`. Sinon, le bouton ouvre `myevent://event/<token>`. Le token n'est pas vérifié en base : c'est le rôle de `POST /events/join/:inviteToken`.
+
+**Réponse** : une **page HTML** (`modules/htmlPage.js`), comme `GET /users/confirm-email/:token`.
+
+| Code | Page | Cas |
+| ---- | ---- | --- |
+| 200  | « Invitation » avec le bouton « Ouvrir dans myEvent » | Token fait de lettres, chiffres, `-` et `_` |
+| 400  | « Lien invalide » (sans bouton) | Autres caractères dans le token |
 
 ### POST /events/:eventId/invite
 
