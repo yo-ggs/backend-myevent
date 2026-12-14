@@ -22,50 +22,33 @@ URL de base en local : `http://localhost:3000`
 
 ## Sommaire
 
-| Méthode | Route                                        | Description                                                                      | Protégée | État                   |
-| ------- | -------------------------------------------- | -------------------------------------------------------------------------------- | -------- | ---------------------- |
-| POST    | `/users/signup`                              | Créer un compte et envoyer l'e-mail de validation                                | Non      | ✅                     |
-| GET     | `/users/verify/:token`                       | Valider son adresse e-mail (lien reçu par e-mail)                                | Non      | ✅                     |
-| POST    | `/users/resend-email`                        | Renvoyer l'e-mail de validation (nouveau lien)                                   | Oui      | ✅                     |
-| GET     | `/users/me`                                  | Infos du user connecté, dont `isVerified`                                        | Oui      | ✅                     |
-| POST    | `/users/signin`                              | Se connecter                                                                     | Non      | ✅                     |
-| GET     | `/users/search`                              | Chercher des users par prénom ou nom (écran Inviter)                             | Oui      | ✅                     |
-| POST    | `/events`                                    | Créer un event                                                                   | Oui      | ✅                     |
-| POST    | `/events/:eventId/join`                      | Rejoindre un event public                                                        | Oui      | ✅                     |
-| PUT     | `/events/:eventId/participants/:userId/role` | Demander à un coorganisateur de devenir organisateur (`{ role: "organiser" }`) | Oui      | ✅                     |
-| PUT     | `/events/:eventId/organiser-request`         | Répondre à la demande « devenir organisateur » (`{ accept: true \| false }`)    | Oui      | ✅                     |
-| DELETE  | `/events/:eventId/organiser-request`         | Annuler la demande « devenir organisateur » en attente (organisateur)            | Oui      | ✅                     |
-| POST    | `/events/:eventId/coorganisers`              | Envoyer des demandes de coorganisation (organisateur)                            | Oui      | ✅                     |
-| DELETE  | `/events/:eventId/coorganisers/:userId`      | Retirer un coorganisateur, se retirer soi-même ou annuler une demande            | Oui      | ✅                     |
-| PUT     | `/events/:eventId/coorganiser-request`       | Répondre à une demande de coorganisation : `both`, `guest` ou `decline`          | Oui      | ✅                     |
-| GET     | `/events/:eventId/participants`              | Liste des participants d'un event (organisateur, coorganisateurs)                | Oui      | ✅                     |
-| POST    | `/publications`                              | Publier dans un event                                                            | Oui      | 🔴 à coder (test prêt) |
-| POST    | `/api/upload`                                | Envoyer une image ou une vidéo sur Cloudinary                                    | Non      | ✅                     |
-
-=======
 | Méthode | Route | Description | Protégée | État |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | POST | `/users/signup` | Créer un compte et envoyer l'e-mail de validation | Non | ✅ |
 | GET | `/users/verify/:token` | Valider son adresse e-mail (lien reçu par e-mail) | Non | ✅ |
 | POST | `/users/resend-email` | Renvoyer l'e-mail de validation (nouveau lien) | Oui | ✅ |
-| GET | `/users/me` | Infos du user connecté, dont `isVerified`, et compteurs de l'écran Profil (`stats`)., et `pendingEmail` si un changement d'email est en cours | Oui | ✅ |
+| GET | `/users/me` | Infos du user connecté (`isVerified`, compteurs du Profil `stats`, `pendingEmail`) | Oui | ✅ |
 | POST | `/users/signin` | Se connecter | Non | ✅ |
-| GET | `/users/search` | Chercher des users par prénom ou nom (écran Inviter) | Oui | ✅ |
 | POST | `/users/signout` | Se déconnecter (remplace le token) | Oui | ✅ |
+| GET | `/users/search` | Chercher des users par prénom ou nom (écran Inviter) | Oui | ✅ |
 | PUT | `/users/me` | Modifier son prénom et son nom | Oui | ✅ |
 | PUT | `/users/me/avatar` | Changer sa photo de profil (Cloudinary) | Oui | ✅ |
 | PUT | `/users/me/password` | Changer son mot de passe (vérifie l'ancien) | Oui | ✅ |
-| PUT | `/users/me/email` | Demander à changer son adresse email (lien envoyé à la nouvelle adresse) | Oui | ✅ |
-| GET | `/users/confirm-email/:token` | Valider la nouvelle adresse email (lien reçu par e-mail) | Non | ✅ |
+| PUT | `/users/me/email` | Demander à changer son adresse e-mail (lien envoyé à la nouvelle adresse) | Oui | ✅ |
+| GET | `/users/confirm-email/:token` | Valider la nouvelle adresse e-mail (lien reçu par e-mail) | Non | ✅ |
 | DELETE | `/users/me` | Supprimer son compte et tout son contenu (demande le mot de passe) | Oui | ✅ |
 | POST | `/events` | Créer un event | Oui | ✅ |
-| POST | `/events/:eventId/join` | Rejoindre un event public | Oui | 🔴 à coder (test prêt) |
+| POST | `/events/:eventId/join` | Rejoindre un event public | Oui | ✅ |
 | POST | `/events/:eventId/invite` | Inviter des users (lignes participants + notifications) | Oui | ✅ |
-| GET | `/events/:eventId/participants` | Liste des participants d'un event (organiser, coorganiser) | Oui | ✅ |
+| GET | `/events/:eventId/participants` | Liste des participants d'un event (organisateur, coorganisateurs) | Oui | ✅ |
+| PUT | `/events/:eventId/participants/:userId/role` | Demander à un coorganisateur de devenir organisateur (`{ role: "organiser" }`) | Oui | ✅ |
+| PUT | `/events/:eventId/organiser-request` | Répondre à la demande « devenir organisateur » (`{ accept: true \| false }`) | Oui | ✅ |
+| DELETE | `/events/:eventId/organiser-request` | Annuler la demande « devenir organisateur » en attente (organisateur) | Oui | ✅ |
+| POST | `/events/:eventId/coorganisers` | Envoyer des demandes de coorganisation (organisateur) | Oui | ✅ |
+| DELETE | `/events/:eventId/coorganisers/:userId` | Retirer un coorganisateur, se retirer soi-même ou annuler une demande | Oui | ✅ |
+| PUT | `/events/:eventId/coorganiser-request` | Répondre à une demande de coorganisation : `both`, `guest` ou `decline` | Oui | ✅ |
 | POST | `/publications` | Publier dans un event | Oui | 🔴 à coder (test prêt) |
 | POST | `/api/upload` | Envoyer une image ou une vidéo sur Cloudinary | Non | ✅ |
-
-> > > > > > > 03ef084d6ae2976c0b7c75c0e5c77f331979a2eb
 
 > Les routes 🔴 sont développées en **TDD** : leur test existe déjà dans `tests/` et décrit le contrat ci-dessous. La route est terminée quand son test passe au vert (`yarn test <nom>`).
 
@@ -128,23 +111,12 @@ Valide l'adresse e-mail. C'est la route ouverte par le lien reçu par e-mail : e
 
 **Réponse** : une **page HTML** (et non du JSON), puisque la route est ouverte dans le navigateur depuis l'e-mail. La page est fabriquée par `modules/htmlPage.js` (`htmlPage(titre, message)`, aux couleurs de l'app, adaptée au téléphone). L'app n'appelle jamais cette route : l'écran « Validation e-mail » suit `isVerified` avec `GET /users/me`.
 
-```json
-{ "result": true, "message": "Adresse e-mail validée." }
-```
+**Réponses**
 
-**Erreurs**
-
-| Code | Body                                                                           | Cas                                 |
-| ---- | ------------------------------------------------------------------------------ | ----------------------------------- |
-| 400  | `{ "result": false, "error": "Lien de validation invalide ou déjà utilisé." }` | Token inconnu, ou lien déjà utilisé |
-
-=======
 | Code | Titre de la page | Cas |
 |---|---|---|
 | 200 | « Adresse validée ✅ » : le compte est activé, on peut retourner dans l'app | Bon token |
 | 400 | « Lien invalide » | Token inconnu, ou lien déjà utilisé |
-
-> > > > > > > 03ef084d6ae2976c0b7c75c0e5c77f331979a2eb
 
 ### POST /users/resend-email
 
