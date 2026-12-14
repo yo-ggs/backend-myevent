@@ -24,6 +24,12 @@ const TITLE_MAX = 32;
 // Type personnalisé (« Autre ») : 30 caractères maximum, comme dans l'app
 const CUSTOM_TYPE_MAX = 30;
 
+// Lieu en texte libre (« Chez moi ») : 100 caractères maximum
+const PLACE_MAX = 100;
+
+// Vrai si c'est un texte non vide
+const isFilled = (value) => typeof value === 'string' && value.trim() !== '';
+
 // app.js ajoute le préfixe /api/events. Ici, '/' donne POST /api/events.
 router.post('/', async (req, res) => {
   // 1. Retrouver le créateur grâce au token envoyé dans le header Authorization.
@@ -36,8 +42,9 @@ router.post('/', async (req, res) => {
     });
   }
 
-  // 2. Récupérer les champs texte. La date contient aussi l’heure.
-  const { title, date, type, format, address, onlineUrl, visibility, showGuestList } =
+  // address : adresse choisie dans les suggestions (géocodée → visible sur la carte)
+  // place : lieu en texte libre (« Chez moi »), sans coordonnées
+  const { title, date, type, format, address, place, onlineUrl, visibility, showGuestList } =
     req.body ?? {};
 
   // Le formulaire avec une photo peut envoyer 'true' ou 'false' en texte.
@@ -66,11 +73,17 @@ router.post('/', async (req, res) => {
     });
   }
 
-  // Le format détermine si on attend une adresse ou un lien.
-  if (format === 'inPerson' && (typeof address !== 'string' || !address.trim())) {
+  // Sur place : une adresse proposée OU un lieu en texte libre
+  if (format === 'inPerson' && !isFilled(address) && !isFilled(place)) {
     return res.status(400).json({
       result: false,
-      error: 'Indique une adresse pour un événement sur place.',
+      error: 'Indique une adresse ou un lieu pour un événement sur place.',
+    });
+  }
+  if (format === 'inPerson' && !isFilled(address) && place.trim().length > PLACE_MAX) {
+    return res.status(400).json({
+      result: false,
+      error: `Le lieu ne doit pas dépasser ${PLACE_MAX} caractères.`,
     });
   }
 
@@ -98,8 +111,8 @@ router.post('/', async (req, res) => {
   try {
     let location;
 
-    // Chercher les coordonnées avant d’envoyer la couverture.
-    if (format === 'inPerson') {
+    // Chercher les coordonnées avant d’envoyer la couverture (seulement pour une adresse proposée).
+    if (format === 'inPerson' && isFilled(address)) {
       const url = new URL('https://data.geopf.fr/geocodage/search');
       url.searchParams.set('q', address.trim());
       url.searchParams.set('limit', '1');
@@ -176,7 +189,12 @@ router.post('/', async (req, res) => {
       type,
       type: type.trim(),
       format,
-      ...(format === 'inPerson' ? { location } : { onlineUrl: onlineUrl.trim() }),
+      // Sur place : l'adresse géocodée (location) ou le lieu en texte libre (place)
+      ...(format === 'inPerson'
+        ? location
+          ? { location }
+          : { place: place.trim() }
+        : { onlineUrl: onlineUrl.trim() }),
       visibility,
       // 'false' doit devenir le booléen false avant l’enregistrement.
       showGuestList: showGuestList === true || showGuestList === 'true',
@@ -210,6 +228,11 @@ router.post('/', async (req, res) => {
 
 // Rôles qui ont le droit d'inviter (et de modifier l'event)
 const ROLES_QUI_GERENT = ['organiser', 'coorganiser'];
+const EVENT_FINISHED_MESSAGE = 'Cet événement est terminé.';
+
+function isEventFinished(event) {
+  return event?.date != null && new Date(event.date).getTime() <= Date.now();
+}
 
 /* Inviter des users : crée leurs lignes participants (status = invited) et leur envoie une notification.
    Le routeur est monté sur /events dans app.js : ce chemin donne donc POST /events/:id/invite */
@@ -240,6 +263,10 @@ router.post('/:id/invite', async (req, res) => {
         result: false,
         error: "Seuls l'organisateur et les coorganisateurs peuvent inviter.",
       });
+    }
+
+    if (isEventFinished(event)) {
+      return res.status(409).json({ result: false, error: EVENT_FINISHED_MESSAGE });
     }
 
     // 4. La liste des users à inviter : un tableau d'ids, non vide
@@ -324,7 +351,7 @@ router.get('/:id/participants', async (req, res) => {
 
     const participants = await Participant.find({ event: event._id })
       .populate('user', 'firstname lastname avatar') // jamais email, token, password
-      .select('user role status coorganiserRequest');
+      .select('user role status coorganiserRequest organiserRequest');
 
     return res.json({ result: true, participants });
   } catch (error) {
@@ -361,8 +388,33 @@ async function loadUserAndEvent(req, res) {
   return { user, event };
 }
 
-/* Transmettre le rôle d'organisateur à un coorganisateur.
-   Seul l'organisateur le peut ; il devient coorganisateur. Seul rôle accepté : « organiser ». */
+/* Demande « devenir organisateur » envoyée à un coorganisateur (successor = sa ligne participants).
+   kind : 'transfer' (l'organisateur deviendra coorganisateur) ou 'leave' (il quittera l'event).
+   Rien ne change tant que le coorganisateur n'a pas accepté (PUT /:id/organiser-request).
+   Renvoie false si une demande est déjà en attente pour cet event. */
+async function sendOrganiserRequest(event, organiserId, successor, kind) {
+  const alreadyPending = await Participant.exists({
+    event: event._id,
+    organiserRequest: { $ne: null },
+  });
+  if (alreadyPending) return false;
+
+  successor.organiserRequest = kind;
+  await successor.save();
+  await Notification.create({
+    recipient: successor.user,
+    sender: organiserId,
+    event: event._id,
+    type: 'organiserRequest',
+  });
+  return true;
+}
+
+const PENDING_ORGANISER_REQUEST =
+  "Une demande pour devenir organisateur est déjà en attente : attends la réponse du coorganisateur.";
+
+/* Transmettre le rôle d'organisateur à un coorganisateur : envoie une demande.
+   Seul l'organisateur le peut ; s'il est accepté, il devient coorganisateur. Seul rôle accepté : « organiser ». */
 router.put('/:id/participants/:userId/role', async (req, res) => {
   try {
     const loaded = await loadUserAndEvent(req, res);
@@ -398,17 +450,114 @@ router.put('/:id/participants/:userId/role', async (req, res) => {
       });
     }
 
-    target.role = 'organiser';
-    me.role = 'coorganiser';
+    if (!(await sendOrganiserRequest(event, user._id, target, 'transfer'))) {
+      return res.status(409).json({ result: false, error: PENDING_ORGANISER_REQUEST });
+    }
+    return res.json({ result: true, requested: true });
+  } catch (error) {
+    return res.status(500).json({ result: false, error: error.message });
+  }
+});
+
+/* Annuler la demande « devenir organisateur » en attente (organisateur seulement).
+   La demande est effacée et sa notification disparaît chez le coorganisateur. */
+router.delete('/:id/organiser-request', async (req, res) => {
+  try {
+    const loaded = await loadUserAndEvent(req, res);
+    if (!loaded) return;
+    const { user, event } = loaded;
+
+    const me = await findMyParticipation(event, user);
+    if (!me || me.role !== 'organiser') {
+      return res
+        .status(403)
+        .json({ result: false, error: "Seul l'organisateur peut annuler sa demande." });
+    }
+
+    const target = await Participant.findOne({
+      event: event._id,
+      organiserRequest: { $ne: null },
+    });
+    if (!target) {
+      return res
+        .status(404)
+        .json({ result: false, error: 'Aucune demande pour devenir organisateur en attente.' });
+    }
+
+    target.organiserRequest = null;
     await target.save();
+    await Notification.deleteMany({
+      recipient: target.user,
+      event: event._id,
+      type: 'organiserRequest',
+    });
+    return res.json({ result: true });
+  } catch (error) {
+    return res.status(500).json({ result: false, error: error.message });
+  }
+});
+
+/* Répondre à une demande « devenir organisateur » (le coorganisateur qui l'a reçue).
+   Body : { accept: true | false }
+   - true  → il devient organisateur (et events.organiser) ; l'ancien organisateur devient
+             coorganisateur ('transfer') ou quitte l'event ('leave'), et reçoit « organiserRequestAccepted »
+   - false → la demande est effacée ; l'organisateur reçoit « organiserRequestDeclined » */
+router.put('/:id/organiser-request', async (req, res) => {
+  try {
+    const loaded = await loadUserAndEvent(req, res);
+    if (!loaded) return;
+    const { user, event } = loaded;
+
+    const { accept } = req.body ?? {};
+    if (typeof accept !== 'boolean') {
+      return res.status(400).json({ result: false, error: 'accept doit valoir true ou false.' });
+    }
+
+    const me = await Participant.findOne({ event: event._id, user: user._id });
+    if (!me?.organiserRequest) {
+      return res
+        .status(404)
+        .json({ result: false, error: 'Aucune demande pour devenir organisateur en attente.' });
+    }
+
+    const kind = me.organiserRequest;
+    const oldOrganiser = await Participant.findOne({ event: event._id, role: 'organiser' });
+    me.organiserRequest = null;
+
+    if (!accept) {
+      await me.save();
+      if (oldOrganiser) {
+        await Notification.create({
+          recipient: oldOrganiser.user,
+          sender: user._id,
+          event: event._id,
+          type: 'organiserRequestDeclined',
+        });
+      }
+      return res.json({ result: true, role: me.role });
+    }
+
+    me.role = 'organiser';
     await me.save();
     // Le nouvel organisateur devient aussi l'organisateur de l'event (il pourra le supprimer)
-    await Event.updateOne({ _id: event._id }, { organiser: target.user });
-    return res.json({
-      result: true,
-      participant: { user: target.user, role: target.role },
-      myRole: me.role,
-    });
+    await Event.updateOne({ _id: event._id }, { organiser: me.user });
+
+    if (oldOrganiser) {
+      if (kind === 'leave') {
+        await Participant.deleteOne({ _id: oldOrganiser._id });
+      } else {
+        oldOrganiser.role = 'coorganiser';
+        await oldOrganiser.save();
+      }
+      await Notification.create({
+        recipient: oldOrganiser.user,
+        sender: user._id,
+        event: event._id,
+        type: 'organiserRequestAccepted',
+      });
+    }
+
+    return res.json({ result: true, role: me.role });
   } catch (error) {
     return res.status(500).json({ result: false, error: error.message });
   }
@@ -433,6 +582,10 @@ router.post('/:id/coorganisers', async (req, res) => {
         result: false,
         error: "Seul l'organisateur peut ajouter des coorganisateurs.",
       });
+    }
+
+    if (isEventFinished(event)) {
+      return res.status(409).json({ result: false, error: EVENT_FINISHED_MESSAGE });
     }
 
     const { userIds } = req.body ?? {};
@@ -466,6 +619,17 @@ router.post('/:id/coorganisers', async (req, res) => {
 
       if (participation) {
         participation.coorganiserRequest = true;
+        // Une invitation refusée ne compte pas : la personne est réinvitée avec la demande
+        participation.statusBeforeRequest =
+          participation.status === 'declined' ? null : participation.status;
+        // Invitation sans réponse : la demande la remplace, sa notif disparaît
+        if (participation.status === 'invited') {
+          await Notification.deleteMany({
+            recipient: userId,
+            event: event._id,
+            type: 'invitation',
+          });
+        }
         if (participation.status === 'declined') participation.status = 'invited';
         await participation.save();
       } else {
@@ -534,23 +698,34 @@ router.delete('/:id/coorganisers/:userId', async (req, res) => {
       });
     }
 
-    // Coorganisateur → redevient invité
+    // Coorganisateur → redevient invité (sa demande « devenir organisateur » en attente tombe)
     if (target.role === 'coorganiser') {
       target.role = 'guest';
+      target.organiserRequest = null;
       await target.save();
       return res.json({ result: true, participant: { user: target.user, role: target.role } });
     }
 
-    // Demande en attente → annulée (et l'invitation aussi si la personne n'a pas encore répondu)
+    // Demande en attente → annulée. L'invitation aussi si elle est venue avec la demande
+    // et que la personne n'a pas encore répondu. Invitée avant la demande : elle retrouve
+    // son invitation et sa notif (supprimée quand la demande l'a remplacée).
     if (target.coorganiserRequest) {
       await Notification.deleteMany({
         recipient: target.user,
         event: event._id,
         type: 'coorganiserRequest',
       });
-      if (target.status === 'invited') {
+      if (target.status === 'invited' && target.statusBeforeRequest !== 'invited') {
         await Participant.deleteOne({ _id: target._id });
         return res.json({ result: true, participant: null });
+      }
+      if (target.status === 'invited' && target.statusBeforeRequest === 'invited') {
+        await Notification.create({
+          recipient: target.user,
+          sender: user._id,
+          event: event._id,
+          type: 'invitation',
+        });
       }
       target.coorganiserRequest = false;
       await target.save();
@@ -569,8 +744,11 @@ router.delete('/:id/coorganisers/:userId', async (req, res) => {
    Body : { choice } :
    - 'both'    → invité + coorganisateur (invitation acceptée, rôle admin)
    - 'guest'   → invité seulement (invitation acceptée, rôle guest)
-   - 'decline' → refuse les deux : si l'invitation n'était pas encore acceptée, elle est supprimée ;
-                 si la personne participait déjà, elle reste invitée */
+   - 'decline' → refuse les deux : si l'invitation n'était pas encore acceptée, elle est supprimée
+                 (une invitation sans réponse est remplacée par la demande) ;
+                 si la personne participait déjà, elle reste invitée
+   Invitation déjà acceptée avant la demande (statusBeforeRequest 'accepted') :
+   l'app ne propose que 'both' (« Coorganisateur ») et 'decline'. */
 const COORGANISER_CHOICES = ['both', 'guest', 'decline'];
 
 router.put('/:id/coorganiser-request', async (req, res) => {
@@ -594,6 +772,7 @@ router.put('/:id/coorganiser-request', async (req, res) => {
     const wasAccepted = participation.status === 'accepted';
 
     if (choice === 'decline') {
+      // Pas encore accepté : refuser retire tout (la demande remplaçait l'invitation)
       if (!wasAccepted) {
         await Participant.deleteOne({ _id: participation._id });
         return res.json({ result: true, role: null, status: null });
@@ -601,6 +780,10 @@ router.put('/:id/coorganiser-request', async (req, res) => {
       participation.coorganiserRequest = false;
       await participation.save();
       return res.json({ result: true, role: participation.role, status: participation.status });
+    }
+
+    if (isEventFinished(event)) {
+      return res.status(409).json({ result: false, error: EVENT_FINISHED_MESSAGE });
     }
 
     participation.coorganiserRequest = false;
@@ -664,6 +847,11 @@ router.put('/:id/participation', async (req, res) => {
         return participant;
       }
 
+      if (status === 'accepted') {
+        const event = await Event.findById(id).select('date').session(session);
+        if (isEventFinished(event)) return 'finished';
+      }
+
       participant.status = status;
       await participant.save({ session });
 
@@ -690,6 +878,10 @@ router.put('/:id/participation', async (req, res) => {
 
       return participant;
     });
+
+    if (participant === 'finished') {
+      return res.status(409).json({ result: false, error: EVENT_FINISHED_MESSAGE });
+    }
 
     if (!participant) {
       return res.status(404).json({
@@ -728,7 +920,7 @@ router.get('/me', async (req, res) => {
     .select('event role status')
     .populate({
       path: 'event',
-      select: 'title date format location onlineUrl organiser coverImage.url',
+      select: 'title date format location place onlineUrl organiser coverImage.url',
       populate: {
         path: 'organiser',
         select: 'firstname lastname',
@@ -750,16 +942,49 @@ router.get('/me', async (req, res) => {
   return res.json({ result: true, events });
 });
 
+function escapeExploreSearch(value) {
+  return value.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&');
+}
+
+function exploreDistanceMeters(origin, [longitude, latitude]) {
+  const radians = (degrees) => (degrees * Math.PI) / 180;
+  const latitudeDelta = radians(latitude - origin.latitude);
+  const longitudeDelta = radians(longitude - origin.longitude);
+  const a =
+    Math.sin(latitudeDelta / 2) ** 2 +
+    Math.cos(radians(origin.latitude)) *
+      Math.cos(radians(latitude)) *
+      Math.sin(longitudeDelta / 2) ** 2;
+  return Math.round(12_742_000 * Math.asin(Math.sqrt(Math.min(1, a))));
+}
+
 // Lister les événements visibles dans Explorer, avec un filtre facultatif par titre.
 router.get('/explore', async (req, res) => {
   try {
-    const { q } = req.query;
-    if (q !== undefined && (typeof q !== 'string' || q.length > 100)) {
-      return res.status(400).json({
-        result: false,
-        error: 'La recherche doit être un texte de 100 caractères maximum.',
-      });
+    const { q, type, city, dateFrom, dateTo, lat, lng } = req.query;
+    const values = [q, type, city, dateFrom, dateTo, lat, lng];
+    if (
+      values.some(
+        (value) => value !== undefined && (typeof value !== 'string' || value.length > 100),
+      )
+    ) {
+      return res.status(400).json({ result: false, error: 'Filtres Explorer invalides.' });
     }
+
+    const start = new Date(dateFrom);
+    const end = new Date(dateTo);
+    const hasDate = dateFrom !== undefined || dateTo !== undefined;
+    if (hasDate && !(start < end)) {
+      return res.status(400).json({ result: false, error: 'Dates de recherche invalides.' });
+    }
+
+    const hasOrigin = lat !== undefined || lng !== undefined;
+    const latitude = lat?.trim() ? Number(lat) : NaN;
+    const longitude = lng?.trim() ? Number(lng) : NaN;
+    if (hasOrigin && (!(Math.abs(latitude) <= 90) || !(Math.abs(longitude) <= 180))) {
+      return res.status(400).json({ result: false, error: 'Coordonnées invalides.' });
+    }
+    const origin = hasOrigin ? { latitude, longitude } : null;
 
     const user = await getUserFromHeaders(req.headers);
     const visibleEvents = [{ visibility: 'public' }];
@@ -773,18 +998,54 @@ router.get('/explore', async (req, res) => {
     }
 
     const filters = { $or: visibleEvents };
-    const search = q?.trim();
-    if (search) {
-      const escapedSearch = search.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&');
-      filters.title = { $regex: escapedSearch, $options: 'i' };
+    if (q?.trim()) {
+      const match = { $regex: escapeExploreSearch(q.trim()), $options: 'i' };
+      filters.$and = [{ $or: [{ title: match }, { type: { ...match, $nin: TYPES } }] }];
+    }
+    const selectedType = type?.trim();
+    if (selectedType) {
+      filters.type =
+        selectedType === 'autre'
+          ? { $nin: TYPES.filter((value) => value !== 'autre') }
+          : selectedType;
+    }
+    if (city?.trim()) {
+      filters['location.city'] = {
+        $regex: '^' + escapeExploreSearch(city.trim()) + '$',
+        $options: 'i',
+      };
+    }
+    if (hasDate) filters.date = { $gte: start, $lt: end };
+    if (origin) {
+      filters.location = {
+        $near: {
+          $geometry: { type: 'Point', coordinates: [origin.longitude, origin.latitude] },
+        },
+      };
     }
 
-    const events = await Event.find(filters)
-      .select('title type date format location visibility coverImage.url')
-      .sort({ date: 1 })
-      .lean();
+    const query = Event.find(filters).select(
+      'title type date format location place visibility coverImage.url',
+    );
+    if (!origin) query.sort({ date: 1 });
+    const events = await query.lean();
+    const counts = await Participant.aggregate([
+      { $match: { event: { $in: events.map(({ _id }) => _id) }, status: 'accepted' } },
+      { $group: { _id: '$event', count: { $sum: 1 } } },
+    ]);
+    const countByEvent = new Map(counts.map(({ _id, count }) => [String(_id), count]));
 
-    return res.json({ result: true, events });
+    return res.json({
+      result: true,
+      events: events.map((event) => ({
+        ...event,
+        participantsCount: countByEvent.get(String(event._id)) ?? 0,
+        distanceMeters:
+          origin && event.location?.coordinates?.length === 2
+            ? exploreDistanceMeters(origin, event.location.coordinates)
+            : null,
+      })),
+    });
   } catch (error) {
     console.error('Erreur Explorer :', error.message);
     return res.status(500).json({ result: false, error: 'Impossible de charger les événements.' });
@@ -829,6 +1090,7 @@ router.get('/:id', async (req, res) => {
     return res.json({
       result: true,
       event: eventData,
+      isFinished: isEventFinished(event),
       myRole,
       myStatus,
       participants,
@@ -941,7 +1203,7 @@ router.put('/:id', async (req, res) => {
     }
 
     // 4. Vérifier les champs envoyés (un champ absent n'est pas modifié)
-    const { title, date, type, description, visibility, address, onlineUrl, showGuestList } =
+    const { title, date, type, description, visibility, address, place, onlineUrl, showGuestList } =
       req.body ?? {};
     const invalid = (error) => res.status(400).json({ result: false, error });
 
@@ -972,6 +1234,14 @@ router.put('/:id', async (req, res) => {
         return invalid('Cet événement est en ligne : modifie son lien, pas son adresse.');
       if (typeof address !== 'string' || !address.trim()) return invalid('Indique une adresse.');
     }
+    if (place !== undefined) {
+      if (event.format !== 'inPerson')
+        return invalid('Cet événement est en ligne : modifie son lien, pas son lieu.');
+      if (!isFilled(place)) return invalid('Indique un lieu.');
+      if (place.trim().length > PLACE_MAX)
+        return invalid(`Le lieu ne doit pas dépasser ${PLACE_MAX} caractères.`);
+    }
+
     if (onlineUrl !== undefined) {
       if (event.format !== 'virtual')
         return invalid('Cet événement est sur place : modifie son adresse, pas son lien.');
@@ -990,6 +1260,11 @@ router.put('/:id', async (req, res) => {
       if (geo.error)
         return res.status(geo.error.status).json({ result: false, error: geo.error.message });
       event.location = geo.location;
+      event.place = undefined; // l'adresse remplace le lieu en texte libre
+    } else if (place !== undefined) {
+      // Lieu en texte libre : plus de coordonnées (l'event quitte la carte)
+      event.place = place.trim();
+      event.location = undefined;
     }
 
     // 6. Nouvelle couverture : on l'envoie sur Cloudinary (l'ancienne sera supprimée après l'enregistrement)
@@ -1059,12 +1334,37 @@ router.delete('/:id/participation', async (req, res) => {
         .json({ result: false, error: 'Tu ne fais pas partie de cet événement.' });
     }
     if (participation.role === 'organiser') {
-      return res.status(403).json({
-        result: false,
-        error: "L'organisateur ne peut pas quitter son événement : il peut le supprimer.",
-      });
+      // L'organisateur part seulement s'il transmet son rôle à un coorganisateur :
+      // on lui envoie une demande, et l'organisateur quitte quand elle est acceptée
+      const { newOrganiserId } = req.body ?? {};
+      if (!newOrganiserId) {
+        return res.status(403).json({
+          result: false,
+          error:
+            "Pour quitter l'événement, transmets d'abord ton rôle à un coorganisateur (ou supprime l'événement).",
+        });
+      }
+      const successor = mongoose.isValidObjectId(newOrganiserId)
+        ? await Participant.findOne({
+            event: event._id,
+            user: newOrganiserId,
+            role: 'coorganiser',
+            status: 'accepted',
+          })
+        : null;
+      if (!successor) {
+        return res.status(400).json({
+          result: false,
+          error: "Le rôle d'organisateur se transmet à un coorganisateur de l'événement.",
+        });
+      }
+      if (!(await sendOrganiserRequest(event, user._id, successor, 'leave'))) {
+        return res.status(409).json({ result: false, error: PENDING_ORGANISER_REQUEST });
+      }
+      return res.json({ result: true, requested: true });
     }
 
+    // Un coorganisateur qui part : sa demande « devenir organisateur » en attente tombe avec sa ligne
     await Participant.deleteOne({ _id: participation._id });
     return res.json({ result: true });
   } catch (error) {
@@ -1093,6 +1393,10 @@ router.post('/:id/join', async (req, res) => {
       return res
         .status(403)
         .json({ result: false, error: 'Cet event est privé : il faut une invitation.' });
+    }
+
+    if (isEventFinished(event)) {
+      return res.status(409).json({ result: false, error: EVENT_FINISHED_MESSAGE });
     }
 
     // Déjà une ligne participants (invité, accepté ou refusé) → 409

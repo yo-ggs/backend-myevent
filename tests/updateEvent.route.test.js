@@ -170,6 +170,38 @@ describe('PUT /events/:id', () => {
     expect((await Event.findById(event._id)).location.city).toBe('Paris');
   });
 
+  it('lieu en texte libre (« Chez moi ») → place enregistré, coordonnées supprimées, sans géocodage', async () => {
+    const { event, organiserAuth } = await setup();
+    const fetchSpy = jest.spyOn(global, 'fetch');
+
+    const res = await update(event, organiserAuth, { place: '  Chez moi  ' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.event.place).toBe('Chez moi');
+    expect(res.body.event.location).toBeUndefined();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('revenir à une adresse proposée → coordonnées, et le lieu en texte libre est effacé', async () => {
+    const { event, organiserAuth } = await setup();
+    await update(event, organiserAuth, { place: 'Chez moi' });
+    jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true, json: async () => geocodage });
+
+    const res = await update(event, organiserAuth, { address: "14 rue d'Austerlitz, Lyon" });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.event.location).toMatchObject({ city: 'Lyon', type: 'Point' });
+    expect(res.body.event.place).toBeUndefined();
+  });
+
+  it('lieu vide ou event en ligne → 400', async () => {
+    const { event, organiserAuth } = await setup();
+
+    expect((await update(event, organiserAuth, { place: '   ' })).statusCode).toBe(400);
+    await Event.updateOne({ _id: event._id }, { format: 'virtual', $unset: { location: 1 } });
+    expect((await update(event, organiserAuth, { place: 'Chez moi' })).statusCode).toBe(400);
+  });
+
   it("changer la couverture : envoie la nouvelle sur Cloudinary puis supprime l'ancienne", async () => {
     const { event, organiserAuth } = await setup();
 

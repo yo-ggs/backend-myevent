@@ -55,6 +55,7 @@ const publicationSchema = mongoose.Schema({
   kind: { type: String, enum: ['post', 'poll', 'countdown'], required: true },
   post: postSchema, // rempli si kind = "post"
   poll: pollSchema, // rempli si kind = "poll"
+  countdownText: { type: String, trim: true, maxlength: 120 },
   countdownTo: Date, // date cible si kind = "countdown"
   pinned: { type: Boolean, default: false }, // post épinglé en haut du fil (un seul par event, géré par PUT /publications/:id/pin)
   createdAt: { type: Date, default: Date.now },

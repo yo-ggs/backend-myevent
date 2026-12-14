@@ -276,6 +276,112 @@ describe('PUT /events/:id/coorganiser-request (répondre)', () => {
     });
   });
 
+  // Déjà invité (pas encore répondu, avec sa notif « invitation ») quand la demande arrive
+  async function invitedGuestGetsARequest() {
+    const created = await createEvent();
+    const { user: guest, auth: guestAuth } = await addParticipant(
+      created.event,
+      'token-guest',
+      'guest',
+      'invited',
+    );
+    await Notification.create({
+      recipient: guest._id,
+      sender: created.organiser._id,
+      event: created.event._id,
+      type: 'invitation',
+    });
+    await sendRequests(created.event, created.organiserAuth, [String(guest._id)]);
+    return { ...created, guest, guestAuth };
+  }
+
+  const invitationNotifs = (guest) =>
+    Notification.countDocuments({ recipient: guest._id, type: 'invitation' });
+
+  it('demande à un invité sans réponse → statusBeforeRequest « invited », sa notif d’invitation disparaît', async () => {
+    const { event, guest } = await invitedGuestGetsARequest();
+
+    expect(await participation(event, guest)).toMatchObject({
+      status: 'invited',
+      coorganiserRequest: true,
+      statusBeforeRequest: 'invited',
+    });
+    expect(await invitationNotifs(guest)).toBe(0);
+  });
+
+  it('« refuser » quand on était invité sans avoir répondu → plus aucune participation', async () => {
+    const { event, guest, guestAuth } = await invitedGuestGetsARequest();
+
+    const res = await answer(event, guestAuth, 'decline');
+
+    expect(res.body).toMatchObject({ role: null, status: null });
+    expect(await participation(event, guest)).toBeNull();
+  });
+
+  it('« coorganisateur » quand on était déjà invité → accepté et coorganisateur', async () => {
+    const { event, guest, guestAuth } = await invitedGuestGetsARequest();
+
+    const res = await answer(event, guestAuth, 'both');
+
+    expect(res.body).toMatchObject({ role: 'coorganiser', status: 'accepted' });
+    expect(await participation(event, guest)).toMatchObject({
+      role: 'coorganiser',
+      status: 'accepted',
+      coorganiserRequest: false,
+    });
+  });
+
+  it('annuler la demande à un invité d’avant la demande → il retrouve son invitation et sa notif', async () => {
+    const { event, organiserAuth, guest } = await invitedGuestGetsARequest();
+
+    await removeCoorganiser(event, organiserAuth, guest._id);
+
+    expect(await participation(event, guest)).toMatchObject({
+      status: 'invited',
+      coorganiserRequest: false,
+    });
+    expect(await invitationNotifs(guest)).toBe(1);
+    expect(await Notification.countDocuments({ type: 'coorganiserRequest' })).toBe(0);
+  });
+
+  it('GET /notifications : statusBeforeRequest « invited » et la date de l’invitation sont renvoyés', async () => {
+    const { event, guest, guestAuth } = await invitedGuestGetsARequest();
+
+    const res = await request(app).get('/notifications').set(guestAuth);
+
+    const { createdAt } = await participation(event, guest);
+    expect(res.body.notifications).toHaveLength(1);
+    expect(res.body.notifications[0]).toMatchObject({
+      type: 'coorganiserRequest',
+      requestPending: true,
+      statusBeforeRequest: 'invited',
+      invitedAt: createdAt.toISOString(),
+    });
+  });
+
+  it('invité qui a déjà accepté : statusBeforeRequest « accepted », puis « coorganisateur » → coorganisateur', async () => {
+    const { event, organiserAuth } = await createEvent();
+    const { user: guest, auth: guestAuth } = await addParticipant(event, 'token-guest');
+    await sendRequests(event, organiserAuth, [String(guest._id)]);
+
+    // La notif n'aura que « Coorganisateur » et « Refuser d'être coorganisateur »
+    const notifs = await request(app).get('/notifications').set(guestAuth);
+    expect(notifs.body.notifications[0]).toMatchObject({
+      type: 'coorganiserRequest',
+      requestPending: true,
+      statusBeforeRequest: 'accepted',
+    });
+
+    const res = await answer(event, guestAuth, 'both');
+
+    expect(res.body).toMatchObject({ role: 'coorganiser', status: 'accepted' });
+    expect(await participation(event, guest)).toMatchObject({
+      role: 'coorganiser',
+      status: 'accepted',
+      coorganiserRequest: false,
+    });
+  });
+
   it('pas de demande en attente → 404 ; choix inconnu → 400', async () => {
     const { event, bobAuth } = await bobGetsARequest();
 

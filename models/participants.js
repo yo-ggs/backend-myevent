@@ -17,6 +17,12 @@ const participantSchema = mongoose.Schema(
     },
     // Demande de coorganisation en attente de réponse (écran « Coorganisateur » → notif)
     coorganiserRequest: { type: Boolean, default: false },
+    // Statut de l'invitation au moment de la demande de coorganisation :
+    // 'accepted' → la notif n'a que 2 boutons ; 'invited' → la demande remplace l'invitation
+    statusBeforeRequest: { type: String, enum: ['invited', 'accepted', null], default: null },
+    // Demande « devenir organisateur » en attente (sur la ligne du coorganisateur choisi) :
+    // 'transfer' → l'organisateur deviendra coorganisateur ; 'leave' → il quittera l'event
+    organiserRequest: { type: String, enum: ['transfer', 'leave', null], default: null },
   },
   { timestamps: { createdAt: true, updatedAt: false } },
 );

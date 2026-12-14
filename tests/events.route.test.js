@@ -88,6 +88,44 @@ describe('POST /events', () => {
     expect(await Event.countDocuments()).toBe(0);
   });
 
+  it('lieu en texte libre (« Chez moi ») → enregistré dans place, sans géocodage ni coordonnées', async () => {
+    const { auth } = await createLoggedUser();
+    const { address, ...sansAdresse } = newEventBody;
+
+    const res = await request(app)
+      .post('/events')
+      .set(auth)
+      .send({ ...sansAdresse, place: '  Chez moi  ' });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.body.event.place).toBe('Chez moi'); // espaces retirés
+    expect(res.body.event.location).toBeUndefined(); // pas sur la carte
+    expect(global.fetch).not.toHaveBeenCalled(); // pas d'appel à l'API de géocodage
+  });
+
+  it('adresse proposée → géocodée (location), pas de place', async () => {
+    const { auth } = await createLoggedUser();
+
+    const res = await request(app).post('/events').set(auth).send(newEventBody);
+
+    expect(res.statusCode).toBe(201);
+    expect(res.body.event.location).toMatchObject({ city: 'Paris', type: 'Point' });
+    expect(res.body.event.place).toBeUndefined();
+  });
+
+  it('lieu en texte libre de plus de 100 caractères → 400', async () => {
+    const { auth } = await createLoggedUser();
+    const { address, ...sansAdresse } = newEventBody;
+
+    const res = await request(app)
+      .post('/events')
+      .set(auth)
+      .send({ ...sansAdresse, place: 'a'.repeat(101) });
+
+    expect(res.statusCode).toBe(400);
+    expect(await Event.countDocuments()).toBe(0);
+  });
+
   it('refuse un nom de plus de 32 caractères (400), accepte 32 tout juste', async () => {
     const { auth } = await createLoggedUser();
 
@@ -135,6 +173,24 @@ describe('POST /events', () => {
       expect(res.statusCode).toBe(400);
       expect(res.body.result).toBe(false);
     }
+  });
+
+  it('un événement terminé reste consultable et refuse invitations et inscriptions', async () => {
+    const { user: organiser, auth: organiserAuth } = await createLoggedUser('past-organiser');
+    const { user: guest, auth } = await createLoggedUser('past-guest');
+    const event = await Event.create({ ...newEvent, date: new Date('2000-01-01'), organiser: organiser._id });
+    await Participant.create({ event: event._id, user: organiser._id, role: 'organiser', status: 'accepted' });
+    const detail = await request(app).get(`/events/${event._id}`);
+    expect(detail.statusCode).toBe(200);
+    expect(detail.body.isFinished).toBe(true);
+    expect((await request(app).post(`/events/${event._id}/join`).set(auth)).statusCode).toBe(409);
+    const invite = await request(app).post(`/events/${event._id}/invite`)
+      .set(organiserAuth).send({ userIds: [guest._id] });
+    expect(invite.statusCode).toBe(409);
+    await Participant.create({ event: event._id, user: guest._id, role: 'guest', status: 'invited' });
+    const accept = await request(app).put(`/events/${event._id}/participation`)
+      .set(auth).send({ status: 'accepted' });
+    expect(accept.statusCode).toBe(409);
   });
 
   describe('POST /events/:eventId/join', () => {
