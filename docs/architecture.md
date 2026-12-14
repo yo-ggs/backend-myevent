@@ -14,7 +14,7 @@ backend-myevent/
 ├── modules/            Fonctions utilitaires réutilisées par les routes
 │   ├── auth.js         Retrouve l'utilisateur connecté à partir du header Authorization
 │   ├── htmlPage.js     Page HTML affichée dans le navigateur après un clic sur un lien reçu par e-mail : htmlPage(titre, message), avec le logo myEvent dessiné en SVG (même dessin que l'app)
-│   └── sendEmail.js    Envoie un e-mail via Nodemailer + Gmail (GMAIL_USER, GMAIL_APP_PASSWORD) : sendEmail(to, subject, html). Chaque route écrit son texte et son lien (BACKEND_URL)
+│   └── sendEmail.js    Envoie un e-mail avec l'API HTTP de Brevo (BREVO_API_KEY, expéditeur GMAIL_USER) : sendEmail(to, subject, html). Chaque route écrit son texte et son lien (BACKEND_URL)
 ├── routes/             Une route Express par ressource (voir api.md)
 ├── tests/              Tests Jest (voir testing.md)
 │   └── setup/          Démarrage de la base en mémoire et outils de test

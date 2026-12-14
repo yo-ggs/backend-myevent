@@ -79,7 +79,7 @@ URL de base en local : `http://localhost:3000`
 
 Crée un compte. Le mot de passe est hashé avant d'être enregistré et un token de connexion est généré. Si une photo est envoyée, elle est stockée sur Cloudinary comme avatar.
 
-Un `verificationToken` est aussi généré, puis un e-mail contenant le lien de validation (`BACKEND_URL/users/verify/<verificationToken>`) est envoyé via Nodemailer, depuis le compte Gmail du projet (`GMAIL_USER`). Le compte est créé avec `isVerified: false`. Si l'envoi de l'e-mail échoue, l'erreur est loggée côté serveur, mais l'inscription réussit quand même.
+Un `verificationToken` est aussi généré, puis un e-mail contenant le lien de validation (`BACKEND_URL/users/verify/<verificationToken>`) est envoyé avec l'API de Brevo, depuis l'adresse Gmail du projet (`GMAIL_USER`). Le compte est créé avec `isVerified: false`. Si l'envoi de l'e-mail échoue, l'erreur est loggée côté serveur, mais l'inscription réussit quand même.
 
 **Body** (`multipart/form-data`, ou JSON / form-urlencoded si aucune photo n'est envoyée)
 
@@ -116,7 +116,7 @@ Un `verificationToken` est aussi généré, puis un e-mail contenant le lien de 
 | 400  | `{ "result": false, "error": "Tous les champs sont obligatoires." }` | `firstname`, `lastname`, `email` ou `password` manquant |
 | 409  | `{ "result": false, "error": "Cet email est déjà utilisé." }`        | Email déjà utilisé                                      |
 
-> L'e-mail part du Gmail du projet et peut être envoyé à n'importe quelle adresse (environ 500 envois par jour). En local, `BACKEND_URL` doit contenir l'IP du Mac et non `localhost`, sinon le lien ne s'ouvre pas sur le téléphone.
+> L'e-mail part de l'adresse Gmail du projet, via Brevo, et peut être envoyé à n'importe quelle adresse (300 envois par jour avec l'offre gratuite). Sans nom de domaine à nous, il peut arriver dans les spams. En local, `BACKEND_URL` doit contenir l'IP du Mac et non `localhost`, sinon le lien ne s'ouvre pas sur le téléphone.
 
 ### GET /users/verify/:token
 
@@ -166,7 +166,7 @@ Renvoie l'e-mail de validation (bouton « Renvoyer l'email » de l'écran 01b2).
 | ---- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
 | 400  | `{ "result": false, "error": "Adresse e-mail déjà validée." }`     | Le compte est déjà validé                                                                          |
 | 401  | `{ "result": false, "error": "Non connecté." }`                    | Header `Authorization` absent ou token invalide                                                    |
-| 500  | `{ "result": false, "error": "L'e-mail n'a pas pu être envoyé." }` | Gmail a refusé l'envoi, par exemple mauvais `GMAIL_APP_PASSWORD` (détail dans les logs du serveur) |
+| 500  | `{ "result": false, "error": "L'e-mail n'a pas pu être envoyé." }` | Brevo a refusé l'envoi, par exemple mauvaise `BREVO_API_KEY` (détail dans les logs du serveur) |
 
 ### GET /users/me
 
