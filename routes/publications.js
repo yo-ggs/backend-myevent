@@ -18,7 +18,7 @@ const router = express.Router();
 const MAX_PHOTOS = 6; // même limite que le formulaire du front
 const AUTHOR_FIELDS = 'firstname lastname avatar'; // champs du user renvoyés avec une publication
 
-/* Publier dans un event. Pour l'instant seul kind = "post" est disponible.
+/* Publier un post ou un compte à rebours dans un event.
    Les photos sont d'abord envoyées par le front à POST /api/upload : on reçoit ici leur { url, publicId }. */
 router.post('/events/:id/publications', async (req, res) => {
   try {
@@ -42,10 +42,28 @@ router.post('/events/:id/publications', async (req, res) => {
       });
     }
 
-    // 4. Type de publication : seul "post" est branché pour l'instant
-    const { kind, post } = req.body ?? {};
+    const { kind, post, countdownTo, countdownText } = req.body ?? {};
+    if (kind === 'countdown') {
+      const target = typeof countdownTo === 'string' ? new Date(countdownTo) : null;
+      if (!target || !(target.getTime() > Date.now())) {
+        return res.status(400).json({ result: false, error: 'Choisis une date cible dans le futur.' });
+      }
+      if (countdownText !== undefined && (typeof countdownText !== 'string' || countdownText.trim().length > 120)) {
+        return res.status(400).json({ result: false, error: 'Le texte doit faire 120 caractères maximum.' });
+      }
+      const publication = await Publication.create({
+        event: access.event._id,
+        author: user._id,
+        kind,
+        countdownTo: target,
+        countdownText: countdownText?.trim() || undefined,
+      });
+      await publication.populate('author', AUTHOR_FIELDS);
+      return res.status(201).json({ result: true, publication });
+    }
+
     if (kind !== 'post') {
-      const message = ['poll', 'countdown'].includes(kind)
+      const message = kind === 'poll'
         ? 'Ce type de publication n’est pas encore disponible.'
         : 'Type de publication invalide.';
       return res.status(400).json({ result: false, error: message });

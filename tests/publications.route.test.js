@@ -159,7 +159,7 @@ describe('POST /events/:id/publications (kind = post)', () => {
     expect(photoExterne.statusCode).toBe(400);
   });
 
-  it('kind inconnu ou pas encore disponible (poll, countdown) → 400', async () => {
+  it('kind inconnu ou pas encore disponible (poll) → 400', async () => {
     const { event, organiserAuth } = await setup();
     const inconnu = await publish(event, organiserAuth, { kind: 'video' });
     const sondage = await publish(event, organiserAuth, { kind: 'poll', poll: { question: '?' } });
@@ -174,6 +174,28 @@ describe('POST /events/:id/publications (kind = post)', () => {
       .set(organiserAuth)
       .send({ kind: 'post', post: { content: 'Hey' } });
     expect(res.statusCode).toBe(404);
+  });
+});
+
+describe('POST /events/:id/publications (kind = countdown)', () => {
+  it.each(['organiser', 'coorganiser'])('%s publie un compte à rebours', async (role) => {
+    const { event, organiserAuth } = await setup();
+    const auth = role === 'organiser' ? organiserAuth : (await addParticipant(event, role, role)).auth;
+    const countdownTo = new Date(Date.now() + 3600000).toISOString();
+    const body = { kind: 'countdown', countdownTo, countdownText: '  Départ  ' };
+    const res = await publish(event, auth, body);
+    expect(res.statusCode).toBe(201);
+    expect(res.body.publication).toMatchObject({ ...body, countdownText: 'Départ' });
+  });
+
+  it('refuse un invité et une date passée ou invalide', async () => {
+    const { event, organiserAuth } = await setup();
+    const { auth } = await addParticipant(event, 'guest');
+    const valid = { kind: 'countdown', countdownTo: new Date(Date.now() + 3600000).toISOString() };
+    expect((await publish(event, auth, valid)).statusCode).toBe(403);
+    for (const countdownTo of ['2000-01-01', 'invalide']) {
+      expect((await publish(event, organiserAuth, { ...valid, countdownTo })).statusCode).toBe(400);
+    }
   });
 });
 
