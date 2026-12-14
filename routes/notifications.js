@@ -22,7 +22,7 @@ router.get('/', async (req, res) => {
     .sort({ createdAt: -1 })
     .select('sender event type isRead createdAt')
     .populate('sender', 'firstname lastname')
-    .populate('event', 'title date')
+    .populate('event', 'title date visibility')
     .lean();
 
   // Une invitation déjà traitée doit afficher son statut quand l'écran se recharge.
@@ -52,7 +52,7 @@ router.get('/', async (req, res) => {
       user: recipient,
       event: { $in: requests.map(({ event }) => event._id) },
     })
-      .select('event role coorganiserRequest')
+      .select('event role coorganiserRequest statusBeforeRequest createdAt')
       .lean();
     const byEvent = new Map(participations.map((p) => [String(p.event), p]));
 
@@ -60,7 +60,51 @@ router.get('/', async (req, res) => {
       const participation = byEvent.get(String(notification.event._id));
       notification.requestPending = participation?.coorganiserRequest === true;
       notification.participantRole = participation?.role ?? null; // null : invitation refusée
+      // 'accepted' : 2 boutons seulement ; 'invited' : message « déjà invité » + 3 boutons
+      notification.statusBeforeRequest = participation?.statusBeforeRequest ?? null;
+      // Date d'envoi de l'invitation remplacée par la demande (pour le message « déjà invité »)
+      notification.invitedAt =
+        participation?.statusBeforeRequest === 'invited' ? participation.createdAt : null;
     }
+  }
+
+  // Demande « devenir organisateur » : encore en attente ? transfert ou départ de l'organisateur ?
+  // Seule la plus récente d'un event peut être en attente (les notifs sont triées de la plus récente).
+  const organiserRequests = notifications.filter(
+    ({ type, event }) => type === 'organiserRequest' && event,
+  );
+  if (organiserRequests.length > 0) {
+    const participations = await Participant.find({
+      user: recipient,
+      event: { $in: organiserRequests.map(({ event }) => event._id) },
+    })
+      .select('event role organiserRequest')
+      .lean();
+    const byEvent = new Map(participations.map((p) => [String(p.event), p]));
+    const seen = new Set();
+
+    for (const notification of organiserRequests) {
+      const eventId = String(notification.event._id);
+      const participation = byEvent.get(eventId);
+      const pending = !seen.has(eventId) && !!participation?.organiserRequest;
+      seen.add(eventId);
+      notification.requestPending = pending;
+      notification.requestKind = pending ? participation.organiserRequest : null;
+      notification.participantRole = participation?.role ?? null;
+    }
+  }
+
+  // Refus de devenir organisateur : reste-t-il d'autres coorganisateurs à qui transmettre le rôle ?
+  const declines = notifications.filter(
+    ({ type, event }) => type === 'organiserRequestDeclined' && event,
+  );
+  for (const notification of declines) {
+    notification.otherCoorganisers = await Participant.countDocuments({
+      event: notification.event._id,
+      role: 'coorganiser',
+      status: 'accepted',
+      user: { $ne: notification.sender?._id ?? null },
+    });
   }
 
   return res.json({ result: true, notifications });
