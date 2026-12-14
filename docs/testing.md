@@ -26,7 +26,7 @@ Les lignes `POST /api/upload 400 …` dans la sortie viennent du logger `morgan`
 
 | Fichier | Rôle |
 |---|---|
-| `tests/setup/globalSetup.js` | Avant tous les tests : démarre la base en mémoire et remplace `CONNECTION_STRING` par son adresse. `models/connection.js` se connecte donc à cette base (dotenv ne remplace pas une variable déjà définie). |
+| `tests/setup/globalSetup.js` | Avant tous les tests : démarre la base en mémoire (un _replica set_ d'un seul serveur, `MongoMemoryReplSet`, sinon MongoDB refuse les transactions) et remplace `CONNECTION_STRING` par son adresse. `models/connection.js` se connecte donc à cette base (dotenv ne remplace pas une variable déjà définie). |
 | `tests/setup/globalTeardown.js` | Après tous les tests : arrête la base en mémoire, toutes les données disparaissent. |
 | `tests/setup/db.js` | Outils à utiliser dans les tests (voir ci-dessous). |
 
