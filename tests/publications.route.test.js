@@ -140,11 +140,11 @@ describe('POST /events/:id/publications (kind = post)', () => {
     expect(lienSeul.statusCode).toBe(400);
   });
 
-  it("refuse plus de 6 photos, un lien qui n'est pas http(s) et une photo hors de notre Cloudinary (400)", async () => {
+  it("refuse plus de 4 photos, un lien qui n'est pas http(s) et une photo hors de notre Cloudinary (400)", async () => {
     const { event, organiserAuth } = await setup();
     const tropDePhotos = await publish(event, organiserAuth, {
       kind: 'post',
-      post: { media: [1, 2, 3, 4, 5, 6, 7].map(photo) },
+      post: { media: [1, 2, 3, 4, 5].map(photo) },
     });
     const mauvaisLien = await publish(event, organiserAuth, {
       kind: 'post',
@@ -157,6 +157,16 @@ describe('POST /events/:id/publications (kind = post)', () => {
     expect(tropDePhotos.statusCode).toBe(400);
     expect(mauvaisLien.statusCode).toBe(400);
     expect(photoExterne.statusCode).toBe(400);
+  });
+
+  it('accepte 4 photos (le maximum)', async () => {
+    const { event, organiserAuth } = await setup();
+    const res = await publish(event, organiserAuth, {
+      kind: 'post',
+      post: { media: [1, 2, 3, 4].map(photo) },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.body.publication.post.media).toHaveLength(4);
   });
 
   it('kind inconnu ou pas encore disponible (poll, countdown) → 400', async () => {

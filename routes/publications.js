@@ -1,6 +1,7 @@
 // Publications d'un event (écran 5a) :
 //   POST   /events/:id/publications   publier un post (organiser, coorganiser)
 //   GET    /events/:id/publications   fil de l'event, du plus récent au plus ancien
+//   PUT    /publications/:id          modifier son post (texte, lien, photos) — auteur uniquement
 //   DELETE /publications/:id          supprimer une publication et ses images Cloudinary
 //   PUT    /publications/:id/pin      épingler / désépingler un post (un seul par event)
 // Ce routeur est monté sur "/" dans app.js : les chemins ci-dessous sont donc complets.
@@ -15,7 +16,7 @@ const cloudinary = require('../config/cloudinary');
 
 const router = express.Router();
 
-const MAX_PHOTOS = 6; // même limite que le formulaire du front
+const MAX_PHOTOS = 4; // même limite que le formulaire du front
 const AUTHOR_FIELDS = 'firstname lastname avatar'; // champs du user renvoyés avec une publication
 
 /* Publier dans un event. Pour l'instant seul kind = "post" est disponible.
@@ -245,6 +246,103 @@ router.put('/publications/:id/pin', async (req, res) => {
   } catch (error) {
     console.error('Erreur épinglage', error.message);
     return res.status(500).json({ result: false, error: "Impossible d'épingler la publication." });
+  }
+});
+
+/* Modifier son post : PUT /publications/:id  (body : { post: { content, url, media } }, comme à la création)
+   Réservé à l'auteur. Les photos absentes du nouveau tableau media sont supprimées de Cloudinary.
+   Les nouvelles photos sont d'abord envoyées par le front à POST /api/upload. */
+router.put('/publications/:id', async (req, res) => {
+  try {
+    const user = await getUserFromHeaders(req.headers);
+    if (!user) {
+      return res.status(401).json({ result: false, error: 'Tu dois être connecté pour modifier.' });
+    }
+
+    const publication = mongoose.isValidObjectId(req.params.id)
+      ? await Publication.findById(req.params.id)
+      : null;
+    if (!publication) {
+      return res.status(404).json({ result: false, error: 'Publication introuvable.' });
+    }
+    if (String(publication.author) !== String(user._id)) {
+      return res
+        .status(403)
+        .json({ result: false, error: "Seul l'auteur peut modifier cette publication." });
+    }
+    if (publication.kind !== 'post') {
+      return res.status(400).json({ result: false, error: 'Seul un post peut être modifié.' });
+    }
+
+    // Mêmes règles qu'à la création
+    const post = req.body?.post;
+    const content = typeof post?.content === 'string' ? post.content.trim() : '';
+    const url = typeof post?.url === 'string' ? post.url.trim() : '';
+    const media = post?.media ?? [];
+
+    if (url && !/^https?:\/\/\S+$/i.test(url)) {
+      return res
+        .status(400)
+        .json({ result: false, error: 'Le lien doit commencer par http:// ou https://.' });
+    }
+
+    const cloudinaryPrefix = `https://res.cloudinary.com/${process.env.CLOUDINARY_CLOUD_NAME}/`;
+    const mediaOk =
+      Array.isArray(media) &&
+      media.length <= MAX_PHOTOS &&
+      media.every(
+        (m) =>
+          typeof m?.url === 'string' &&
+          m.url.startsWith(cloudinaryPrefix) &&
+          typeof m?.publicId === 'string' &&
+          m.publicId,
+      );
+    if (!mediaOk) {
+      return res
+        .status(400)
+        .json({ result: false, error: `Photos invalides (${MAX_PHOTOS} maximum).` });
+    }
+
+    if (!content && media.length === 0) {
+      return res
+        .status(400)
+        .json({ result: false, error: 'Écris un message ou ajoute au moins une photo.' });
+    }
+
+    // Photos retirées : celles d'avant qui ne sont plus dans le nouveau tableau
+    const keptIds = media.map((m) => m.publicId);
+    const removed = (publication.post?.media ?? []).filter((m) => !keptIds.includes(m.publicId));
+
+    publication.post.content = content || undefined;
+    publication.post.url = url || undefined;
+    publication.post.media = media.map(
+      ({ url: mediaUrl, publicId, resourceType, width, height }) => ({
+        url: mediaUrl,
+        publicId,
+        resourceType,
+        width,
+        height,
+      }),
+    );
+    await publication.save();
+    await publication.populate('author', AUTHOR_FIELDS);
+
+    // Supprime les photos retirées sur Cloudinary. allSettled : un échec ne bloque pas la modification.
+    const results = await Promise.allSettled(
+      removed.map((m) =>
+        m.resourceType === 'video'
+          ? cloudinary.uploader.destroy(m.publicId, { resource_type: 'video' })
+          : cloudinary.uploader.destroy(m.publicId),
+      ),
+    );
+    results
+      .filter((r) => r.status === 'rejected')
+      .forEach((r) => console.error('Erreur suppression Cloudinary', r.reason?.message));
+
+    return res.json({ result: true, publication });
+  } catch (error) {
+    console.error('Erreur modification publication', error.message);
+    return res.status(500).json({ result: false, error: 'Impossible de modifier la publication.' });
   }
 });
 
