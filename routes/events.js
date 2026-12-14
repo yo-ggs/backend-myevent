@@ -958,12 +958,21 @@ function exploreDistanceMeters(origin, [longitude, latitude]) {
   return Math.round(12_742_000 * Math.asin(Math.sqrt(Math.min(1, a))));
 }
 
+// Explorer : 6 types et 6 villes au plus (type=concert&type=apero, city=Lyon&city=Paris)
+const EXPLORE_MAX_VALUES = 6;
+
 // Lister les événements visibles dans Explorer, avec un filtre facultatif par titre.
+// type et city peuvent être répétés : un event correspond s'il a l'un des types ET l'une des villes.
 router.get('/explore', async (req, res) => {
   try {
-    const { q, type, city, dateFrom, dateTo, lat, lng } = req.query;
-    const values = [q, type, city, dateFrom, dateTo, lat, lng];
+    const { q, dateFrom, dateTo, lat, lng } = req.query;
+    // une valeur → [valeur] ; plusieurs (paramètre répété) → tableau ; absent → []
+    const types = [req.query.type ?? []].flat();
+    const cities = [req.query.city ?? []].flat();
+    const values = [q, dateFrom, dateTo, lat, lng, ...types, ...cities];
     if (
+      types.length > EXPLORE_MAX_VALUES ||
+      cities.length > EXPLORE_MAX_VALUES ||
       values.some(
         (value) => value !== undefined && (typeof value !== 'string' || value.length > 100),
       )
@@ -997,24 +1006,30 @@ router.get('/explore', async (req, res) => {
       visibleEvents.push({ visibility: 'private', _id: { $in: invitedEventIds } });
     }
 
-    const filters = { $or: visibleEvents, date: { $gt: new Date() } };
+    const filters = { $or: visibleEvents, date: { $gt: new Date() }, $and: [] };
     if (q?.trim()) {
       const match = { $regex: escapeExploreSearch(q.trim()), $options: 'i' };
-      filters.$and = [{ $or: [{ title: match }, { type: { ...match, $nin: TYPES } }] }];
+      filters.$and.push({ $or: [{ title: match }, { type: { ...match, $nin: TYPES } }] });
     }
-    const selectedType = type?.trim();
-    if (selectedType) {
-      filters.type =
-        selectedType === 'autre'
-          ? { $nin: TYPES.filter((value) => value !== 'autre') }
-          : selectedType;
+    // Types : l'un des types choisis ; « autre » = tout type qui n'est pas dans la liste
+    const selectedTypes = types.map((value) => value.trim()).filter(Boolean);
+    if (selectedTypes.length) {
+      const knownTypes = selectedTypes.filter((value) => value !== 'autre');
+      const typeConditions = [];
+      if (knownTypes.length) typeConditions.push({ type: { $in: knownTypes } });
+      if (selectedTypes.includes('autre')) {
+        typeConditions.push({ type: { $nin: TYPES.filter((value) => value !== 'autre') } });
+      }
+      filters.$and.push({ $or: typeConditions });
     }
-    if (city?.trim()) {
+    // Villes : l'une des villes choisies (nom exact, sans tenir compte des majuscules)
+    const selectedCities = cities.map((value) => value.trim()).filter(Boolean);
+    if (selectedCities.length) {
       filters['location.city'] = {
-        $regex: '^' + escapeExploreSearch(city.trim()) + '$',
-        $options: 'i',
+        $in: selectedCities.map((name) => new RegExp('^' + escapeExploreSearch(name) + '$', 'i')),
       };
     }
+    if (!filters.$and.length) delete filters.$and; // MongoDB refuse un $and vide
     if (hasDate) {
       Object.assign(filters.date, { $gte: start, $lt: end });
     }
