@@ -75,7 +75,7 @@ router.post('/signup', async (req, res) => {
     'Confirme ton adresse e-mail',
     emailLayout(
       'Confirme ton adresse e-mail',
-      'Clique ici pour valider ton compte :',
+      'Bienvenue sur MyEvent ! Valide ton adresse pour activer ton compte.',
       'Valider mon adresse e-mail',
       link,
     ),
@@ -139,7 +139,7 @@ router.post('/resend-email', async (req, res) => {
     'Confirme ton adresse e-mail',
     emailLayout(
       'Confirme ton adresse e-mail',
-      'Clique ici pour valider ton compte :',
+      'Bienvenue sur MyEvent ! Valide ton adresse pour activer ton compte.',
       'Valider mon adresse e-mail',
       link,
     ),
