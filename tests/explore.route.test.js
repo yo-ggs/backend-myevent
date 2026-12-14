@@ -2,7 +2,12 @@
 // Filtres type et city répétables (6 valeurs au plus chacun) : un event correspond s'il a
 // l'un des types choisis ET l'une des villes choisies.
 const request = require('supertest');
-const { assertTestDatabase, clearDatabase, closeDatabase, createLoggedUser } = require('./setup/db');
+const {
+  assertTestDatabase,
+  clearDatabase,
+  closeDatabase,
+  createLoggedUser,
+} = require('./setup/db');
 
 assertTestDatabase();
 const app = require('../app');
