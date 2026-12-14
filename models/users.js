@@ -58,6 +58,10 @@ const userSchema = mongoose.Schema({
   },
   emailChangeToken: String,
   emailChangeExpires: Date,
+
+  // Mot de passe oublié : lien reçu par e-mail, valable 1 h
+  resetPasswordToken: String,
+  resetPasswordExpires: Date,
 });
 
 // Création du modèle

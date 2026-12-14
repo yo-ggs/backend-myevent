@@ -9,7 +9,6 @@ const Publication = require('../models/publications');
 const Message = require('../models/messages');
 const Notification = require('../models/notifications');
 const htmlPage = require('../modules/htmlPage');
-
 const User = require('../models/users');
 const cloudinary = require('../config/cloudinary');
 const sendEmail = require('../modules/sendEmail');
@@ -444,6 +443,111 @@ router.get('/confirm-email/:token', async (req, res) => {
     htmlPage(
       'Adresse modifiée ✅',
       'Ton adresse e-mail a été mise à jour. Tu peux retourner dans l’application MyEvent.',
+    ),
+  );
+});
+
+/* Mot de passe oublié (écran « Se connecter ») : envoie un lien valable 1 h */
+router.post('/forgot-password', async (req, res) => {
+  const email = req.body?.email?.trim().toLowerCase();
+  if (!email) {
+    return res.status(400).json({ result: false, error: 'Email obligatoire.' });
+  }
+
+  // email inconnu : même réponse, sans e-mail, pour ne pas révéler qui a un compte
+  const user = await User.findOne({ email });
+  if (!user) {
+    return res.json({ result: true });
+  }
+
+  // une nouvelle demande écrase la précédente : seul le dernier lien marche
+  user.resetPasswordToken = uid2(32);
+  user.resetPasswordExpires = new Date(Date.now() + 60 * 60 * 1000); // dans 1 h
+  await user.save();
+
+  const link = `${process.env.BACKEND_URL}/users/reset-password/${user.resetPasswordToken}`;
+  const { error: emailError } = await sendEmail(
+    email,
+    'Réinitialise ton mot de passe',
+    emailLayout(
+      'Réinitialise ton mot de passe',
+      "Clique sur le bouton pour choisir un nouveau mot de passe. Ce lien est valable 1 h. Si tu n'as rien demandé, ignore cet e-mail.",
+      'Choisir un nouveau mot de passe',
+      link,
+    ),
+  );
+  if (emailError) {
+    console.error('Erreur envoi e-mail de mot de passe oublié :', emailError);
+    return res.status(500).json({ result: false, error: "L'e-mail n'a pas pu être envoyé." });
+  }
+
+  return res.json({ result: true });
+});
+
+// Page « lien invalide », commune au GET et au POST
+const invalidResetLink = htmlPage(
+  'Lien invalide ou expiré',
+  'Ce lien ne fonctionne plus. Refais une demande depuis l’écran « Se connecter » de MyEvent.',
+);
+
+// Formulaire affiché dans le navigateur. Sans action, il est envoyé à la même adresse.
+function resetPasswordForm(error = '') {
+  return htmlPage(
+    'Nouveau mot de passe',
+    `${error ? `${error}<br /><br />` : ''}
+    <form method="POST">
+      <input type="password" name="password" placeholder="Nouveau mot de passe" required
+        style="width: 100%; box-sizing: border-box; padding: 12px; border: none; border-radius: 12px; font-size: 16px" />
+      <button type="submit"
+        style="margin-top: 12px; width: 100%; padding: 14px; border: none; border-radius: 999px; background: #FF3D8B; color: #fff; font-weight: bold; font-size: 16px">
+        Valider
+      </button>
+    </form>`,
+  );
+}
+
+// token inconnu, déjà utilisé, remplacé par une demande plus récente, ou expiré
+async function findUserByResetToken(token) {
+  const user = await User.findOne({ resetPasswordToken: token });
+  if (!user || user.resetPasswordExpires < new Date()) {
+    return null;
+  }
+  return user;
+}
+
+/* Ouvrir le lien reçu par e-mail : affiche le formulaire */
+router.get('/reset-password/:token', async (req, res) => {
+  const user = await findUserByResetToken(req.params.token);
+  if (!user) {
+    return res.status(400).send(invalidResetLink);
+  }
+  return res.send(resetPasswordForm());
+});
+
+/* Envoi du formulaire : enregistre le nouveau mot de passe */
+router.post('/reset-password/:token', async (req, res) => {
+  const user = await findUserByResetToken(req.params.token);
+  if (!user) {
+    return res.status(400).send(invalidResetLink);
+  }
+
+  // mot de passe vide : le lien reste valable, on peut réessayer
+  const password = req.body?.password;
+  if (!password?.trim()) {
+    return res.status(400).send(resetPasswordForm('Le mot de passe est obligatoire.'));
+  }
+
+  user.password = bcrypt.hashSync(password, 10); // même hash qu'à l'inscription
+  user.token = uid2(32); // déconnecte les sessions ouvertes
+  // vide les 2 champs pour que le lien ne serve qu'une fois
+  user.resetPasswordToken = undefined;
+  user.resetPasswordExpires = undefined;
+  await user.save();
+
+  return res.send(
+    htmlPage(
+      'Mot de passe modifié ✅',
+      'Tu peux retourner dans l’application MyEvent et te connecter avec ton nouveau mot de passe.',
     ),
   );
 });
