@@ -1,23 +1,14 @@
 const express = require('express');
-const getUserFromHeaders = require('../modules/auth');
+const requireAuth = require('../middlewares/requireAuth');
 const Notification = require('../models/notifications');
 const Participant = require('../models/participants');
 
 const router = express.Router();
 
-router.use(async (req, res, next) => {
-  const user = await getUserFromHeaders(req.headers);
-
-  if (!user) {
-    return res.status(401).json({ result: false, error: 'Non connecté.' });
-  }
-
-  res.locals.recipient = user._id;
-  next();
-});
+router.use(requireAuth());
 
 router.get('/', async (req, res) => {
-  const recipient = res.locals.recipient;
+  const recipient = req.user._id;
   const notifications = await Notification.find({ recipient })
     .sort({ createdAt: -1 })
     .select('sender event type isRead createdAt')
@@ -25,72 +16,40 @@ router.get('/', async (req, res) => {
     .populate('event', 'title date visibility')
     .lean();
 
-  // Une invitation déjà traitée doit afficher son statut quand l'écran se recharge.
-  const invitations = notifications.filter(({ type, event }) => type === 'invitation' && event);
-  if (invitations.length > 0) {
-    const participations = await Participant.find({
-      user: recipient,
-      event: { $in: invitations.map(({ event }) => event._id) },
-    })
-      .select('event status')
-      .lean();
-    const statusByEvent = new Map(
-      participations.map(({ event, status }) => [String(event), status]),
-    );
-
-    for (const notification of invitations) {
-      notification.participationStatus = statusByEvent.get(String(notification.event._id)) ?? null;
-    }
-  }
-
-  // Une demande de coorganisation : encore en attente ? (sinon les boutons de réponse disparaissent)
-  const requests = notifications.filter(
-    ({ type, event }) => type === 'coorganiserRequest' && event,
-  );
-  if (requests.length > 0) {
-    const participations = await Participant.find({
-      user: recipient,
-      event: { $in: requests.map(({ event }) => event._id) },
-    })
-      .select('event role coorganiserRequest statusBeforeRequest createdAt')
+  // Une seule lecture pour les invitations et les deux types de demandes.
+  const types = ['invitation', 'coorganiserRequest', 'organiserRequest'];
+  const related = notifications.filter(({ type, event }) => event && types.includes(type));
+  if (related.length > 0) {
+    const ids = [...new Set(related.map(({ event }) => String(event._id)))];
+    const participations = await Participant.find({ user: recipient, event: { $in: ids } })
+      .select('event status role coorganiserRequest statusBeforeRequest createdAt organiserRequest')
       .lean();
     const byEvent = new Map(participations.map((p) => [String(p.event), p]));
+    const seenRequests = new Set();
 
-    for (const notification of requests) {
-      const participation = byEvent.get(String(notification.event._id));
-      notification.requestPending = participation?.coorganiserRequest === true;
-      notification.participantRole = participation?.role ?? null; // null : invitation refusée
-      // 'accepted' : 2 boutons seulement ; 'invited' : message « déjà invité » + 3 boutons
-      notification.statusBeforeRequest = participation?.statusBeforeRequest ?? null;
-      // Date d'envoi de l'invitation remplacée par la demande (pour le message « déjà invité »)
-      notification.invitedAt =
-        participation?.statusBeforeRequest === 'invited' ? participation.createdAt : null;
-    }
-  }
-
-  // Demande « devenir organisateur » : encore en attente ? transfert ou départ de l'organisateur ?
-  // Seule la plus récente d'un event peut être en attente (les notifs sont triées de la plus récente).
-  const organiserRequests = notifications.filter(
-    ({ type, event }) => type === 'organiserRequest' && event,
-  );
-  if (organiserRequests.length > 0) {
-    const participations = await Participant.find({
-      user: recipient,
-      event: { $in: organiserRequests.map(({ event }) => event._id) },
-    })
-      .select('event role organiserRequest')
-      .lean();
-    const byEvent = new Map(participations.map((p) => [String(p.event), p]));
-    const seen = new Set();
-
-    for (const notification of organiserRequests) {
+    for (const notification of related) {
       const eventId = String(notification.event._id);
       const participation = byEvent.get(eventId);
-      const pending = !seen.has(eventId) && !!participation?.organiserRequest;
-      seen.add(eventId);
+      if (notification.type === 'invitation') {
+        notification.participationStatus = participation?.status ?? null;
+        continue;
+      }
+
+      notification.participantRole = participation?.role ?? null;
+      if (notification.type === 'coorganiserRequest') {
+        notification.requestPending = participation?.coorganiserRequest === true;
+        notification.statusBeforeRequest = participation?.statusBeforeRequest ?? null;
+        notification.invitedAt =
+          participation?.statusBeforeRequest === 'invited' ? participation.createdAt : null;
+        continue;
+      }
+
+      // Les notifications sont triées par date décroissante. Seule la dernière
+      // demande de transmission de chaque événement peut encore être en attente.
+      const pending = !seenRequests.has(eventId) && !!participation?.organiserRequest;
+      seenRequests.add(eventId);
       notification.requestPending = pending;
       notification.requestKind = pending ? participation.organiserRequest : null;
-      notification.participantRole = participation?.role ?? null;
     }
   }
 
@@ -112,7 +71,7 @@ router.get('/', async (req, res) => {
 
 router.patch('/read-all', async (req, res) => {
   const result = await Notification.updateMany(
-    { recipient: res.locals.recipient, isRead: false },
+    { recipient: req.user._id, isRead: false },
     { $set: { isRead: true } },
   );
 
@@ -130,7 +89,7 @@ function setReadState(isRead) {
     }
 
     const notification = await Notification.findOneAndUpdate(
-      { _id: id, recipient: res.locals.recipient },
+      { _id: id, recipient: req.user._id },
       { $set: { isRead } },
       { returnDocument: 'after' },
     )

@@ -6,11 +6,13 @@ const uniqid = require('uniqid');
 const mongoose = require('mongoose');
 
 const getUserFromHeaders = require('../modules/auth');
+const requireAuth = require('../middlewares/requireAuth');
 const Event = require('../models/events');
 const Participant = require('../models/participants');
 const Notification = require('../models/notifications');
 const User = require('../models/users');
 const cloudinary = require('../config/cloudinary');
+const deleteCloudinaryMedia = require('../modules/deleteCloudinaryMedia');
 const Publication = require('../models/publications');
 const { getEventAccess, MANAGER_ROLES } = require('../modules/eventAccess');
 const Message = require('../models/messages');
@@ -31,16 +33,8 @@ const PLACE_MAX = 100;
 const isFilled = (value) => typeof value === 'string' && value.trim() !== '';
 
 // app.js ajoute le préfixe /api/events. Ici, '/' donne POST /api/events.
-router.post('/', async (req, res) => {
-  // 1. Retrouver le créateur grâce au token envoyé dans le header Authorization.
-  const creator = await getUserFromHeaders(req.headers);
-
-  if (!creator) {
-    return res.status(401).json({
-      result: false,
-      error: 'Tu dois être connecté pour créer un événement.',
-    });
-  }
+router.post('/', requireAuth('Tu dois être connecté pour créer un événement.'), async (req, res) => {
+  const creator = req.user;
 
   // address : adresse choisie dans les suggestions (géocodée → visible sur la carte)
   // place : lieu en texte libre (« Chez moi »), sans coordonnées
@@ -113,49 +107,11 @@ router.post('/', async (req, res) => {
 
     // Chercher les coordonnées avant d’envoyer la couverture (seulement pour une adresse proposée).
     if (format === 'inPerson' && isFilled(address)) {
-      const url = new URL('https://data.geopf.fr/geocodage/search');
-      url.searchParams.set('q', address.trim());
-      url.searchParams.set('limit', '1');
-
-      let data;
-      try {
-        const response = await fetch(url, {
-          signal: AbortSignal.timeout(5000),
-        });
-        if (!response.ok) {
-          throw new Error(`Géocodage HTTP ${response.status}`);
-        }
-        data = await response.json();
-      } catch (error) {
-        console.error('Erreur géocodage', error.message);
-        return res.status(502).json({
-          result: false,
-          error: 'Le service de recherche d’adresse est indisponible.',
-        });
+      const geo = await geocodeAddress(address);
+      if (geo.error) {
+        return res.status(geo.error.status).json({ result: false, error: geo.error.message });
       }
-
-      const match = data.features?.[0];
-      const coordinates = match?.geometry?.coordinates;
-
-      if (
-        match?.geometry?.type !== 'Point' ||
-        !Array.isArray(coordinates) ||
-        coordinates.length !== 2 ||
-        !coordinates.every(Number.isFinite)
-      ) {
-        return res.status(400).json({
-          result: false,
-          error: 'Adresse introuvable. Vérifie la rue et le code postal.',
-        });
-      }
-
-      location = {
-        address: match.properties?.label ?? address.trim(),
-        postalCode: match.properties?.postcode,
-        city: match.properties?.city,
-        type: 'Point',
-        coordinates,
-      };
+      location = geo.location;
     }
 
     let coverImage;
@@ -226,8 +182,21 @@ router.post('/', async (req, res) => {
   return res.status(201).json({ result: true, event });
 });
 
-// Rôles qui ont le droit d'inviter (et de modifier l'event)
-const ROLES_QUI_GERENT = ['organiser', 'coorganiser'];
+// Conserver uniquement les comptes existants, sans doublons ni auto-invitation.
+function findInvitees(userIds, senderId) {
+  const ids = [...new Set(userIds.map(String))].filter(
+    (id) => mongoose.isValidObjectId(id) && id !== String(senderId),
+  );
+  return User.find({ _id: { $in: ids } }).select('_id');
+}
+
+async function findTargetParticipant(event, userId, status) {
+  if (!mongoose.isValidObjectId(userId)) return null;
+  const filter = { event: event._id, user: userId };
+  if (status) filter.status = status;
+  return Participant.findOne(filter);
+}
+
 const EVENT_FINISHED_MESSAGE = 'Cet événement est terminé.';
 
 function isEventFinished(event) {
@@ -236,29 +205,14 @@ function isEventFinished(event) {
 
 /* Inviter des users : crée leurs lignes participants (status = invited) et leur envoie une notification.
    Le routeur est monté sur /events dans app.js : ce chemin donne donc POST /events/:id/invite */
-router.post('/:id/invite', async (req, res) => {
+router.post('/:id/invite', requireAuth(), async (req, res) => {
   try {
-    // 1. Qui fait la demande ? (header Authorization: Bearer <token>)
-    const inviter = await getUserFromHeaders(req.headers);
-    if (!inviter) {
-      return res.status(401).json({ result: false, error: 'Non connecté.' });
-    }
+    const loaded = await loadUserAndEvent(req, res);
+    if (!loaded) return;
+    const { user: inviter, event } = loaded;
 
-    // 2. L'event existe-t-il ? (isValidObjectId évite un crash si l'id est mal formé)
-    const eventId = req.params.id;
-    const event = mongoose.isValidObjectId(eventId) ? await Event.findById(eventId) : null;
-    if (!event) {
-      return res.status(404).json({ result: false, error: 'Event introuvable.' });
-    }
-
-    // 3. L'inviteur a-t-il le droit ? On cherche SA ligne dans participants pour cet event.
-    // status "accepted" : un coorganisateur doit d'abord avoir accepté son rôle avant de pouvoir agir
-    const inviterParticipation = await Participant.findOne({
-      event: event._id,
-      user: inviter._id,
-      status: 'accepted',
-    });
-    if (!inviterParticipation || !ROLES_QUI_GERENT.includes(inviterParticipation.role)) {
+    const inviterParticipation = await findMyParticipation(event, inviter);
+    if (!inviterParticipation || !MANAGER_ROLES.includes(inviterParticipation.role)) {
       return res.status(403).json({
         result: false,
         error: "Seuls l'organisateur et les coorganisateurs peuvent inviter.",
@@ -278,13 +232,7 @@ router.post('/:id/invite', async (req, res) => {
       });
     }
 
-    // On garde les ids valides, sans doublon, et sans l'inviteur lui-même
-    const idsDemandes = [...new Set(userIds.map(String))].filter(
-      (id) => mongoose.isValidObjectId(id) && id !== String(inviter._id),
-    );
-
-    // On ne garde que les users qui existent vraiment en base
-    const usersTrouves = await User.find({ _id: { $in: idsDemandes } }).select('_id');
+    const usersTrouves = await findInvitees(userIds, inviter._id);
     const idsExistants = usersTrouves.map((user) => String(user._id));
 
     // 5. On retire ceux qui ont déjà une ligne participants pour cet event (invité, accepté ou refusé)
@@ -324,24 +272,17 @@ router.post('/:id/invite', async (req, res) => {
 
 /* Liste des participants d'un event (écran 04c : savoir qui est déjà invité).
    Réservée à ceux qui peuvent inviter : la règle showGuestList des guests n'est pas concernée. */
-router.get('/:id/participants', async (req, res) => {
+router.get('/:id/participants', requireAuth(), async (req, res) => {
   try {
-    const user = await getUserFromHeaders(req.headers);
-    if (!user) {
-      return res.status(401).json({ result: false, error: 'Non connecté.' });
-    }
-
-    const eventId = req.params.id;
-    const event = mongoose.isValidObjectId(eventId) ? await Event.findById(eventId) : null;
-    if (!event) {
-      return res.status(404).json({ result: false, error: 'Event introuvable.' });
-    }
+    const loaded = await loadUserAndEvent(req, res);
+    if (!loaded) return;
+    const { user, event } = loaded;
 
     // Qui peut voir la liste (écran « Les invités » et écran Inviter) :
     // - organiser, coorganiser (rôle accepté) : toujours
     // - les autres participants, quel que soit leur statut : seulement si l'organisateur l'a laissée visible
     const me = await Participant.findOne({ event: event._id, user: user._id });
-    const isManager = me?.status === 'accepted' && ROLES_QUI_GERENT.includes(me.role);
+    const isManager = me?.status === 'accepted' && MANAGER_ROLES.includes(me.role);
     if (!me || (!isManager && !event.showGuestList)) {
       return res.status(403).json({
         result: false,
@@ -371,21 +312,16 @@ router.get('/:id/participants', async (req, res) => {
 const findMyParticipation = (event, user) =>
   Participant.findOne({ event: event._id, user: user._id, status: 'accepted' });
 
-// Vérifie le user connecté et l'event. Renvoie { user, event } ou envoie l'erreur (et renvoie null).
-async function loadUserAndEvent(req, res) {
-  const user = await getUserFromHeaders(req.headers);
-  if (!user) {
-    res.status(401).json({ result: false, error: 'Non connecté.' });
-    return null;
-  }
+// Le middleware a déjà identifié l'utilisateur. Chaque route vérifie ensuite ses droits.
+async function loadUserAndEvent(req, res, notFound = 'Event introuvable.') {
   const event = mongoose.isValidObjectId(req.params.id)
     ? await Event.findById(req.params.id)
     : null;
   if (!event) {
-    res.status(404).json({ result: false, error: 'Event introuvable.' });
+    res.status(404).json({ result: false, error: notFound });
     return null;
   }
-  return { user, event };
+  return { user: req.user, event };
 }
 
 /* Demande « devenir organisateur » envoyée à un coorganisateur (successor = sa ligne participants).
@@ -415,7 +351,7 @@ const PENDING_ORGANISER_REQUEST =
 
 /* Transmettre le rôle d'organisateur à un coorganisateur : envoie une demande.
    Seul l'organisateur le peut ; s'il est accepté, il devient coorganisateur. Seul rôle accepté : « organiser ». */
-router.put('/:id/participants/:userId/role', async (req, res) => {
+router.put('/:id/participants/:userId/role', requireAuth(), async (req, res) => {
   try {
     const loaded = await loadUserAndEvent(req, res);
     if (!loaded) return;
@@ -437,9 +373,7 @@ router.put('/:id/participants/:userId/role', async (req, res) => {
         .json({ result: false, error: "Seul l'organisateur peut transmettre son rôle." });
     }
 
-    const target = mongoose.isValidObjectId(userId)
-      ? await Participant.findOne({ event: event._id, user: userId, status: 'accepted' })
-      : null;
+    const target = await findTargetParticipant(event, userId, 'accepted');
     if (!target) {
       return res.status(404).json({ result: false, error: 'Participant introuvable.' });
     }
@@ -461,7 +395,7 @@ router.put('/:id/participants/:userId/role', async (req, res) => {
 
 /* Annuler la demande « devenir organisateur » en attente (organisateur seulement).
    La demande est effacée et sa notification disparaît chez le coorganisateur. */
-router.delete('/:id/organiser-request', async (req, res) => {
+router.delete('/:id/organiser-request', requireAuth(), async (req, res) => {
   try {
     const loaded = await loadUserAndEvent(req, res);
     if (!loaded) return;
@@ -502,7 +436,7 @@ router.delete('/:id/organiser-request', async (req, res) => {
    - true  → il devient organisateur (et events.organiser) ; l'ancien organisateur devient
              coorganisateur ('transfer') ou quitte l'event ('leave'), et reçoit « organiserRequestAccepted »
    - false → la demande est effacée ; l'organisateur reçoit « organiserRequestDeclined » */
-router.put('/:id/organiser-request', async (req, res) => {
+router.put('/:id/organiser-request', requireAuth(), async (req, res) => {
   try {
     const loaded = await loadUserAndEvent(req, res);
     if (!loaded) return;
@@ -570,7 +504,7 @@ router.put('/:id/organiser-request', async (req, res) => {
    - déjà invité ou participant → on ajoute la demande à sa ligne participants
    - pas encore invité → on l'invite (guest, invited) avec la demande
    Chaque nouvelle demande crée une notification « coorganiserRequest ». */
-router.post('/:id/coorganisers', async (req, res) => {
+router.post('/:id/coorganisers', requireAuth(), async (req, res) => {
   try {
     const loaded = await loadUserAndEvent(req, res);
     if (!loaded) return;
@@ -595,11 +529,7 @@ router.post('/:id/coorganisers', async (req, res) => {
         .json({ result: false, error: "userIds doit être un tableau d'ids non vide." });
     }
 
-    // Ids valides, sans doublon, sans l'organisateur lui-même, et qui existent en base
-    const ids = [...new Set(userIds.map(String))].filter(
-      (id) => mongoose.isValidObjectId(id) && id !== String(user._id),
-    );
-    const existingUsers = await User.find({ _id: { $in: ids } }).select('_id');
+    const existingUsers = await findInvitees(userIds, user._id);
 
     const requested = [];
     const alreadyCoorganisers = [];
@@ -608,7 +538,7 @@ router.post('/:id/coorganisers', async (req, res) => {
     for (const { _id: userId } of existingUsers) {
       const participation = await Participant.findOne({ event: event._id, user: userId });
 
-      if (participation && ['organiser', 'coorganiser'].includes(participation.role)) {
+      if (participation && MANAGER_ROLES.includes(participation.role)) {
         alreadyCoorganisers.push(String(userId));
         continue;
       }
@@ -662,7 +592,7 @@ router.post('/:id/coorganisers', async (req, res) => {
    - l'organisateur retire un coorganisateur (il redevient invité) ou annule une demande en attente
      (si la personne n'avait pas encore répondu à l'invitation, l'invitation est annulée aussi)
    - un coorganisateur peut seulement se retirer lui-même (il redevient invité) */
-router.delete('/:id/coorganisers/:userId', async (req, res) => {
+router.delete('/:id/coorganisers/:userId', requireAuth(), async (req, res) => {
   try {
     const loaded = await loadUserAndEvent(req, res);
     if (!loaded) return;
@@ -685,9 +615,7 @@ router.delete('/:id/coorganisers/:userId', async (req, res) => {
       });
     }
 
-    const target = mongoose.isValidObjectId(userId)
-      ? await Participant.findOne({ event: event._id, user: userId })
-      : null;
+    const target = await findTargetParticipant(event, userId);
     if (!target) {
       return res.status(404).json({ result: false, error: 'Participant introuvable.' });
     }
@@ -751,7 +679,7 @@ router.delete('/:id/coorganisers/:userId', async (req, res) => {
    l'app ne propose que 'both' (« Coorganisateur ») et 'decline'. */
 const COORGANISER_CHOICES = ['both', 'guest', 'decline'];
 
-router.put('/:id/coorganiser-request', async (req, res) => {
+router.put('/:id/coorganiser-request', requireAuth(), async (req, res) => {
   try {
     const loaded = await loadUserAndEvent(req, res);
     if (!loaded) return;
@@ -807,15 +735,8 @@ router.put('/:id/coorganiser-request', async (req, res) => {
   }
 });
 // notif accept ou decline
-router.put('/:id/participation', async (req, res) => {
-  const user = await getUserFromHeaders(req.headers);
-
-  if (!user) {
-    return res.status(401).json({
-      result: false,
-      error: 'Tu dois être connecté pour répondre à une invitation.',
-    });
-  }
+router.put('/:id/participation', requireAuth('Tu dois être connecté pour répondre à une invitation.'), async (req, res) => {
+  const user = req.user;
 
   const { id } = req.params;
   const { status } = req.body ?? {};
@@ -902,15 +823,8 @@ router.put('/:id/participation', async (req, res) => {
 
 // ⚠️ GET /me doit rester AVANT GET /:id : sinon Express prend « me » pour un id d'event (404).
 //En tant qu'utilisateur je peux voir ma page d'accueil
-router.get('/me', async (req, res) => {
-  const user = await getUserFromHeaders(req.headers);
-
-  if (!user) {
-    return res.status(401).json({
-      result: false,
-      error: 'Tu dois être connecté pour consulter tes événements.',
-    });
-  }
+router.get('/me', requireAuth('Tu dois être connecté pour consulter tes événements.'), async (req, res) => {
+  const user = req.user;
 
   // Inclure aussi les invitations qui attendent une réponse.
   const participations = await Participant.find({
@@ -1132,21 +1046,11 @@ router.get('/:id', async (req, res) => {
 /* Supprimer un event : DELETE /events/:id — réservé au créateur (event.organiser).
    Supprime aussi tout ce qui est lié : participants, publications, messages, notifications,
    et les images Cloudinary (couverture + photos des posts). */
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireAuth('Tu dois être connecté pour supprimer un événement.'), async (req, res) => {
   try {
-    const user = await getUserFromHeaders(req.headers);
-    if (!user) {
-      return res
-        .status(401)
-        .json({ result: false, error: 'Tu dois être connecté pour supprimer un événement.' });
-    }
-
-    const event = mongoose.isValidObjectId(req.params.id)
-      ? await Event.findById(req.params.id)
-      : null;
-    if (!event) {
-      return res.status(404).json({ result: false, error: 'Événement introuvable.' });
-    }
+    const loaded = await loadUserAndEvent(req, res, 'Événement introuvable.');
+    if (!loaded) return;
+    const { user, event } = loaded;
 
     if (String(event.organiser) !== String(user._id)) {
       return res
@@ -1171,16 +1075,7 @@ router.delete('/:id', async (req, res) => {
     await Event.deleteOne({ _id: event._id });
 
     // Cloudinary : allSettled, un échec d'image ne bloque pas la suppression de l'event
-    const results = await Promise.allSettled(
-      images.map((m) =>
-        m.resourceType === 'video'
-          ? cloudinary.uploader.destroy(m.publicId, { resource_type: 'video' })
-          : cloudinary.uploader.destroy(m.publicId),
-      ),
-    );
-    results
-      .filter((r) => r.status === 'rejected')
-      .forEach((r) => console.error('Erreur suppression Cloudinary', r.reason?.message));
+    await deleteCloudinaryMedia(images);
 
     return res.json({ result: true });
   } catch (error) {
@@ -1197,25 +1092,13 @@ const VISIBILITIES = ['public', 'private'];
    Champs modifiables : title, date, type, description, visibility, address (en personne) ou onlineUrl (en ligne),
    et la couverture (fichier "coverImage"). Seuls les champs envoyés sont modifiés.
    Réservé à l'organisateur et aux coorganisateurs (invitation acceptée). */
-router.put('/:id', async (req, res) => {
+router.put('/:id', requireAuth('Tu dois être connecté pour modifier un événement.'), async (req, res) => {
   try {
-    // 1. Qui modifie ?
-    const user = await getUserFromHeaders(req.headers);
-    if (!user) {
-      return res
-        .status(401)
-        .json({ result: false, error: 'Tu dois être connecté pour modifier un événement.' });
-    }
+    const loaded = await loadUserAndEvent(req, res, 'Événement introuvable.');
+    if (!loaded) return;
+    const { user, event } = loaded;
 
-    // 2. L'event existe-t-il ?
-    const event = mongoose.isValidObjectId(req.params.id)
-      ? await Event.findById(req.params.id)
-      : null;
-    if (!event) {
-      return res.status(404).json({ result: false, error: 'Événement introuvable.' });
-    }
-
-    // 3. A-t-il le droit ? (sa ligne participants, invitation acceptée)
+    // 3. Vérifier les droits (sa ligne participants, invitation acceptée)
     const participation = await Participant.findOne({
       event: event._id,
       user: user._id,
@@ -1337,21 +1220,11 @@ router.put('/:id', async (req, res) => {
    « Quitter l'événement » (écran 5a) ou « Refuser » une invitation (Notifications) :
    on ne fait plus partie de l'event, la ligne participants est supprimée (un event privé n'est plus visible).
    L'organisateur ne peut pas quitter son propre event : il doit le supprimer. */
-router.delete('/:id/participation', async (req, res) => {
+router.delete('/:id/participation', requireAuth('Tu dois être connecté pour quitter un événement.'), async (req, res) => {
   try {
-    const user = await getUserFromHeaders(req.headers);
-    if (!user) {
-      return res
-        .status(401)
-        .json({ result: false, error: 'Tu dois être connecté pour quitter un événement.' });
-    }
-
-    const event = mongoose.isValidObjectId(req.params.id)
-      ? await Event.findById(req.params.id)
-      : null;
-    if (!event) {
-      return res.status(404).json({ result: false, error: 'Événement introuvable.' });
-    }
+    const loaded = await loadUserAndEvent(req, res, 'Événement introuvable.');
+    if (!loaded) return;
+    const { user, event } = loaded;
 
     const participation = await Participant.findOne({ event: event._id, user: user._id });
     if (!participation) {
@@ -1402,12 +1275,9 @@ router.delete('/:id/participation', async (req, res) => {
 /* Rejoindre un event avec son lien d'invitation (lien partagé depuis l'écran « Inviter »).
    Le user devient invité (guest, invited), puis choisit lui-même s'il participe.
    Marche aussi pour un event privé : avoir le lien, c'est être invité. */
-router.post('/join/:inviteToken', async (req, res) => {
+router.post('/join/:inviteToken', requireAuth(), async (req, res) => {
   try {
-    const user = await getUserFromHeaders(req.headers);
-    if (!user) {
-      return res.status(401).json({ result: false, error: 'Non connecté.' });
-    }
+    const user = req.user;
 
     const event = await Event.findOne({ inviteToken: req.params.inviteToken });
     if (!event) {
@@ -1441,18 +1311,11 @@ router.post('/join/:inviteToken', async (req, res) => {
 
 /* Rejoindre un event public (contrat : docs/api.md).
    Crée une ligne participants : invité (guest), invitation acceptée. Prévient l'organisateur. */
-router.post('/:id/join', async (req, res) => {
+router.post('/:id/join', requireAuth(), async (req, res) => {
   try {
-    const user = await getUserFromHeaders(req.headers);
-    if (!user) {
-      return res.status(401).json({ result: false, error: 'Non connecté.' });
-    }
-
-    const eventId = req.params.id;
-    const event = mongoose.isValidObjectId(eventId) ? await Event.findById(eventId) : null;
-    if (!event) {
-      return res.status(404).json({ result: false, error: 'Event introuvable.' });
-    }
+    const loaded = await loadUserAndEvent(req, res);
+    if (!loaded) return;
+    const { user, event } = loaded;
 
     // Un event privé se rejoint seulement sur invitation
     if (event.visibility === 'private') {

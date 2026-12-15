@@ -14,10 +14,11 @@ const express = require('express');
 const mongoose = require('mongoose');
 
 const getUserFromHeaders = require('../modules/auth');
+const requireAuth = require('../middlewares/requireAuth');
 const { getEventAccess, MANAGER_ROLES } = require('../modules/eventAccess');
 const Publication = require('../models/publications');
 const Participant = require('../models/participants');
-const cloudinary = require('../config/cloudinary');
+const deleteCloudinaryMedia = require('../modules/deleteCloudinaryMedia');
 
 const router = express.Router();
 
@@ -30,15 +31,38 @@ const POLL_OPTIONS_MAX = 20;
 const AUTHOR_FIELDS = 'firstname lastname avatar'; // champs du user renvoyés avec une publication
 const COMMENT_MAX = 500; // longueur maximale d'un commentaire
 
-/* Likes et commentaires : vérifications communes, dans l'ordre 401 → 404 → 403 → 400.
-   Réservé aux participants qui ont accepté l'invitation, et aux posts.
-   Renvoie { user, publication, participation }, ou null après avoir répondu l'erreur. */
-async function loadPostForParticipant(req, res) {
-  const user = await getUserFromHeaders(req.headers);
-  if (!user) {
-    res.status(401).json({ result: false, error: 'Tu dois être connecté.' });
-    return null;
+function validatePost(post) {
+  const content = typeof post?.content === 'string' ? post.content.trim() : '';
+  const url = typeof post?.url === 'string' ? post.url.trim() : '';
+  const media = post?.media ?? [];
+
+  if (url && !/^https?:\/\/\S+$/i.test(url)) {
+    return { error: 'Le lien doit commencer par http:// ou https://.' };
   }
+
+  const prefix = 'https://res.cloudinary.com/' + process.env.CLOUDINARY_CLOUD_NAME + '/';
+  const validMedia = Array.isArray(media) && media.length <= MAX_PHOTOS &&
+    media.every((item) =>
+      typeof item?.url === 'string' && item.url.startsWith(prefix) &&
+      typeof item.publicId === 'string' && item.publicId,
+    );
+  if (!validMedia) {
+    return { error: 'Photos invalides (' + MAX_PHOTOS + ' maximum).' };
+  }
+  if (!content && media.length === 0) {
+    return { error: 'Écris un message ou ajoute au moins une photo.' };
+  }
+
+  return {
+    content: content || undefined,
+    url: url || undefined,
+    media: media.map(({ url, publicId, resourceType, width, height }) => ({
+      url, publicId, resourceType, width, height,
+    })),
+  };
+}
+
+async function loadPublication(req, res) {
   const publication = mongoose.isValidObjectId(req.params.id)
     ? await Publication.findById(req.params.id)
     : null;
@@ -46,6 +70,14 @@ async function loadPostForParticipant(req, res) {
     res.status(404).json({ result: false, error: 'Publication introuvable.' });
     return null;
   }
+  return publication;
+}
+
+// Likes et commentaires réservés aux participants acceptés, sur les posts uniquement.
+async function loadPostForParticipant(req, res) {
+  const user = req.user;
+  const publication = await loadPublication(req, res);
+  if (!publication) return null;
   const participation = await Participant.findOne({
     event: publication.event,
     user: user._id,
@@ -71,13 +103,9 @@ const findComment = (publication, commentId) =>
 
 /* Publier un post ou un compte à rebours dans un event.
    Les photos sont d'abord envoyées par le front à POST /api/upload : on reçoit ici leur { url, publicId }. */
-router.post('/events/:id/publications', async (req, res) => {
+router.post('/events/:id/publications', requireAuth('Tu dois être connecté pour publier.'), async (req, res) => {
   try {
-    // 1. Qui publie ?
-    const user = await getUserFromHeaders(req.headers);
-    if (!user) {
-      return res.status(401).json({ result: false, error: 'Tu dois être connecté pour publier.' });
-    }
+    const user = req.user;
 
     // 2. L'event existe-t-il, et le user y a-t-il accès ?
     const access = await getEventAccess(req.params.id, user);
@@ -173,39 +201,9 @@ router.post('/events/:id/publications', async (req, res) => {
       return res.status(400).json({ result: false, error: 'Type de publication invalide.' });
     }
 
-    // 5. Contenu du post : du texte OU au moins une photo (un lien seul ne suffit pas)
-    const content = typeof post?.content === 'string' ? post.content.trim() : '';
-    const url = typeof post?.url === 'string' ? post.url.trim() : '';
-    const media = post?.media ?? [];
-
-    if (url && !/^https?:\/\/\S+$/i.test(url)) {
-      return res
-        .status(400)
-        .json({ result: false, error: 'Le lien doit commencer par http:// ou https://.' });
-    }
-
-    // Les photos doivent venir de NOTRE compte Cloudinary (envoyées par POST /api/upload)
-    const cloudinaryPrefix = `https://res.cloudinary.com/${process.env.CLOUDINARY_CLOUD_NAME}/`;
-    const mediaOk =
-      Array.isArray(media) &&
-      media.length <= MAX_PHOTOS &&
-      media.every(
-        (m) =>
-          typeof m?.url === 'string' &&
-          m.url.startsWith(cloudinaryPrefix) &&
-          typeof m?.publicId === 'string' &&
-          m.publicId,
-      );
-    if (!mediaOk) {
-      return res
-        .status(400)
-        .json({ result: false, error: `Photos invalides (${MAX_PHOTOS} maximum).` });
-    }
-
-    if (!content && media.length === 0) {
-      return res
-        .status(400)
-        .json({ result: false, error: 'Écris un message ou ajoute au moins une photo.' });
+    const validated = validatePost(post);
+    if (validated.error) {
+      return res.status(400).json({ result: false, error: validated.error });
     }
 
     // 6. Enregistrement (on ne garde que les champs connus du sous-document media)
@@ -213,17 +211,7 @@ router.post('/events/:id/publications', async (req, res) => {
       event: access.event._id,
       author: user._id,
       kind: 'post',
-      post: {
-        content: content || undefined,
-        url: url || undefined,
-        media: media.map(({ url: mediaUrl, publicId, resourceType, width, height }) => ({
-          url: mediaUrl,
-          publicId,
-          resourceType,
-          width,
-          height,
-        })),
-      },
+      post: validated,
     });
     await publication.populate('author', AUTHOR_FIELDS);
 
@@ -260,21 +248,11 @@ router.get('/events/:id/publications', async (req, res) => {
 
 /* Supprimer une publication : l'auteur, ou l'organisateur de l'event (modération).
    Les images Cloudinary du post sont supprimées aussi. */
-router.delete('/publications/:id', async (req, res) => {
+router.delete('/publications/:id', requireAuth('Tu dois être connecté pour supprimer.'), async (req, res) => {
   try {
-    const user = await getUserFromHeaders(req.headers);
-    if (!user) {
-      return res
-        .status(401)
-        .json({ result: false, error: 'Tu dois être connecté pour supprimer.' });
-    }
-
-    const publication = mongoose.isValidObjectId(req.params.id)
-      ? await Publication.findById(req.params.id)
-      : null;
-    if (!publication) {
-      return res.status(404).json({ result: false, error: 'Publication introuvable.' });
-    }
+    const user = req.user;
+    const publication = await loadPublication(req, res);
+    if (!publication) return;
 
     const isAuthor = String(publication.author) === String(user._id);
     const participation = await Participant.findOne({
@@ -295,16 +273,7 @@ router.delete('/publications/:id', async (req, res) => {
 
     // Supprime les images sur Cloudinary. allSettled : un échec Cloudinary ne bloque pas la suppression.
     const media = publication.post?.media ?? [];
-    const results = await Promise.allSettled(
-      media.map((m) =>
-        m.resourceType === 'video'
-          ? cloudinary.uploader.destroy(m.publicId, { resource_type: 'video' })
-          : cloudinary.uploader.destroy(m.publicId),
-      ),
-    );
-    results
-      .filter((r) => r.status === 'rejected')
-      .forEach((r) => console.error('Erreur suppression Cloudinary', r.reason?.message));
+    await deleteCloudinaryMedia(media);
 
     return res.json({ result: true });
   } catch (error) {
@@ -318,19 +287,11 @@ router.delete('/publications/:id', async (req, res) => {
 /* Épingler / désépingler un post : PUT /publications/:id/pin  (body : { pinned: true | false })
    Réservé à l'organisateur, aux coorganisateurs de l'event (invitation acceptée).
    Un seul post épinglé par event : en épingler un désépingle les autres. */
-router.put('/publications/:id/pin', async (req, res) => {
+router.put('/publications/:id/pin', requireAuth('Tu dois être connecté pour épingler.'), async (req, res) => {
   try {
-    const user = await getUserFromHeaders(req.headers);
-    if (!user) {
-      return res.status(401).json({ result: false, error: 'Tu dois être connecté pour épingler.' });
-    }
-
-    const publication = mongoose.isValidObjectId(req.params.id)
-      ? await Publication.findById(req.params.id)
-      : null;
-    if (!publication) {
-      return res.status(404).json({ result: false, error: 'Publication introuvable.' });
-    }
+    const user = req.user;
+    const publication = await loadPublication(req, res);
+    if (!publication) return;
 
     const participation = await Participant.findOne({
       event: publication.event,
@@ -373,19 +334,11 @@ router.put('/publications/:id/pin', async (req, res) => {
 /* Modifier son post : PUT /publications/:id  (body : { post: { content, url, media } }, comme à la création)
    Réservé à l'auteur. Les photos absentes du nouveau tableau media sont supprimées de Cloudinary.
    Les nouvelles photos sont d'abord envoyées par le front à POST /api/upload. */
-router.put('/publications/:id', async (req, res) => {
+router.put('/publications/:id', requireAuth('Tu dois être connecté pour modifier.'), async (req, res) => {
   try {
-    const user = await getUserFromHeaders(req.headers);
-    if (!user) {
-      return res.status(401).json({ result: false, error: 'Tu dois être connecté pour modifier.' });
-    }
-
-    const publication = mongoose.isValidObjectId(req.params.id)
-      ? await Publication.findById(req.params.id)
-      : null;
-    if (!publication) {
-      return res.status(404).json({ result: false, error: 'Publication introuvable.' });
-    }
+    const user = req.user;
+    const publication = await loadPublication(req, res);
+    if (!publication) return;
     if (String(publication.author) !== String(user._id)) {
       return res
         .status(403)
@@ -395,70 +348,24 @@ router.put('/publications/:id', async (req, res) => {
       return res.status(400).json({ result: false, error: 'Seul un post peut être modifié.' });
     }
 
-    // Mêmes règles qu'à la création
-    const post = req.body?.post;
-    const content = typeof post?.content === 'string' ? post.content.trim() : '';
-    const url = typeof post?.url === 'string' ? post.url.trim() : '';
-    const media = post?.media ?? [];
-
-    if (url && !/^https?:\/\/\S+$/i.test(url)) {
-      return res
-        .status(400)
-        .json({ result: false, error: 'Le lien doit commencer par http:// ou https://.' });
+    const validated = validatePost(req.body?.post);
+    if (validated.error) {
+      return res.status(400).json({ result: false, error: validated.error });
     }
-
-    const cloudinaryPrefix = `https://res.cloudinary.com/${process.env.CLOUDINARY_CLOUD_NAME}/`;
-    const mediaOk =
-      Array.isArray(media) &&
-      media.length <= MAX_PHOTOS &&
-      media.every(
-        (m) =>
-          typeof m?.url === 'string' &&
-          m.url.startsWith(cloudinaryPrefix) &&
-          typeof m?.publicId === 'string' &&
-          m.publicId,
-      );
-    if (!mediaOk) {
-      return res
-        .status(400)
-        .json({ result: false, error: `Photos invalides (${MAX_PHOTOS} maximum).` });
-    }
-
-    if (!content && media.length === 0) {
-      return res
-        .status(400)
-        .json({ result: false, error: 'Écris un message ou ajoute au moins une photo.' });
-    }
+    const { content, url, media } = validated;
 
     // Photos retirées : celles d'avant qui ne sont plus dans le nouveau tableau
     const keptIds = media.map((m) => m.publicId);
     const removed = (publication.post?.media ?? []).filter((m) => !keptIds.includes(m.publicId));
 
-    publication.post.content = content || undefined;
-    publication.post.url = url || undefined;
-    publication.post.media = media.map(
-      ({ url: mediaUrl, publicId, resourceType, width, height }) => ({
-        url: mediaUrl,
-        publicId,
-        resourceType,
-        width,
-        height,
-      }),
-    );
+    publication.post.content = content;
+    publication.post.url = url;
+    publication.post.media = media;
     await publication.save();
     await publication.populate('author', AUTHOR_FIELDS);
 
     // Supprime les photos retirées sur Cloudinary. allSettled : un échec ne bloque pas la modification.
-    const results = await Promise.allSettled(
-      removed.map((m) =>
-        m.resourceType === 'video'
-          ? cloudinary.uploader.destroy(m.publicId, { resource_type: 'video' })
-          : cloudinary.uploader.destroy(m.publicId),
-      ),
-    );
-    results
-      .filter((r) => r.status === 'rejected')
-      .forEach((r) => console.error('Erreur suppression Cloudinary', r.reason?.message));
+    await deleteCloudinaryMedia(removed);
 
     return res.json({ result: true, publication });
   } catch (error) {
@@ -470,19 +377,11 @@ router.put('/publications/:id', async (req, res) => {
 /* Voter à un sondage : PUT /publications/:id/vote  (body : { optionIds: [...] })
    Tout participant qui a accepté l'invitation. Le nouveau choix remplace l'ancien ; [] retire son vote.
    Choix unique : une option au plus. Sondage clos (closesAt passé) : plus de vote. */
-router.put('/publications/:id/vote', async (req, res) => {
+router.put('/publications/:id/vote', requireAuth('Tu dois être connecté pour voter.'), async (req, res) => {
   try {
-    const user = await getUserFromHeaders(req.headers);
-    if (!user) {
-      return res.status(401).json({ result: false, error: 'Tu dois être connecté pour voter.' });
-    }
-
-    const publication = mongoose.isValidObjectId(req.params.id)
-      ? await Publication.findById(req.params.id)
-      : null;
-    if (!publication) {
-      return res.status(404).json({ result: false, error: 'Publication introuvable.' });
-    }
+    const user = req.user;
+    const publication = await loadPublication(req, res);
+    if (!publication) return;
 
     const participation = await Participant.findOne({
       event: publication.event,
@@ -546,7 +445,7 @@ router.put('/publications/:id/vote', async (req, res) => {
 
 /* J'aime / je n'aime plus un post : POST /publications/:id/like  (bascule)
    Réponse : { liked, likes }. Mises à jour atomiques ($addToSet / $pull). */
-router.post('/publications/:id/like', async (req, res) => {
+router.post('/publications/:id/like', requireAuth('Tu dois être connecté.'), async (req, res) => {
   try {
     const loaded = await loadPostForParticipant(req, res);
     if (!loaded) return;
@@ -568,7 +467,7 @@ router.post('/publications/:id/like', async (req, res) => {
 
 /* Commenter un post : POST /publications/:id/comments  (body : { content }, 500 caractères max)
    Réponse 201 : { comment } avec son auteur. */
-router.post('/publications/:id/comments', async (req, res) => {
+router.post('/publications/:id/comments', requireAuth('Tu dois être connecté.'), async (req, res) => {
   try {
     const loaded = await loadPostForParticipant(req, res);
     if (!loaded) return;
@@ -602,7 +501,7 @@ router.post('/publications/:id/comments', async (req, res) => {
 
 /* Supprimer un commentaire : DELETE /publications/:id/comments/:commentId
    Son auteur, l'organisateur ou un coorganisateur (invitation acceptée). */
-router.delete('/publications/:id/comments/:commentId', async (req, res) => {
+router.delete('/publications/:id/comments/:commentId', requireAuth('Tu dois être connecté.'), async (req, res) => {
   try {
     const loaded = await loadPostForParticipant(req, res);
     if (!loaded) return;
@@ -636,7 +535,7 @@ router.delete('/publications/:id/comments/:commentId', async (req, res) => {
 
 /* J'aime / je n'aime plus un commentaire : POST /publications/:id/comments/:commentId/like
    Réponse : { liked, likes } (likes du commentaire). */
-router.post('/publications/:id/comments/:commentId/like', async (req, res) => {
+router.post('/publications/:id/comments/:commentId/like', requireAuth('Tu dois être connecté.'), async (req, res) => {
   try {
     const loaded = await loadPostForParticipant(req, res);
     if (!loaded) return;
