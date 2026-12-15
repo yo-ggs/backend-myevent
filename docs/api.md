@@ -53,6 +53,7 @@ URL de base en local : `http://localhost:3000`
 | DELETE | `/events/:eventId/coorganisers/:userId` | Retirer un coorganisateur, se retirer soi-même ou annuler une demande | Oui | ✅ |
 | PUT | `/events/:eventId/coorganiser-request` | Répondre à une demande de coorganisation : `both`, `guest` ou `decline` | Oui | ✅ |
 | POST | `/publications` | Publier dans un event | Oui | 🔴 à coder (test prêt) |
+| POST | `/ai/event-assistant` | Assistant IA de création d'event (Mistral + serveur MCP) : renvoie sa réponse et un brouillon | Oui | ✅ |
 | POST | `/api/upload` | Envoyer une image ou une vidéo sur Cloudinary | Non | ✅ |
 
 > Les routes 🔴 sont développées en **TDD** : leur test existe déjà dans `tests/` et décrit le contrat ci-dessous. La route est terminée quand son test passe au vert (`yarn test <nom>`).
@@ -692,6 +693,67 @@ Publie un post, un sondage ou un compte à rebours dans un event. L'`author` est
 | ---- | ------------------------------------------------ |
 | 400  | `kind` invalide ou document refusé par le modèle |
 | 401  | Non connecté                                     |
+
+---
+
+## Assistant IA
+
+### POST /ai/event-assistant
+
+Discute avec l'assistant de création d'event. Le backend joue le rôle de **client MCP** : il se connecte au serveur MCP (dépôt `mcp-myevent`) avec le token de l'utilisateur, donne ses outils à Mistral et appelle les outils que Mistral demande (adresse, aperçu…). L'assistant **ne crée pas** l'event : quand le brouillon est complet, il renvoie `draft`, le front affiche une carte récapitulative et, au tap sur « Créer », appelle `POST /events` avec `draft`.
+
+Le front garde la conversation (texte seulement) et la renvoie **en entier** à chaque message.
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Variables d'environnement** : `MISTRAL_API_KEY` (clé créée sur console.mistral.ai), `MCP_URL` (ex. `http://localhost:3001/mcp`), `MISTRAL_MODEL` (facultatif, `mistral-small-latest` par défaut).
+
+**Body** (JSON)
+
+| Champ      | Type  | Obligatoire | Description                                                                                       |
+| ---------- | ----- | ----------- | ------------------------------------------------------------------------------------------------- |
+| `messages` | Array | oui         | 1 à 30 messages `{ role: "user" \| "assistant", content: "..." }`, 2000 caractères max par message |
+
+Le premier et le dernier message sont ceux de l'utilisateur.
+
+```json
+{
+  "messages": [
+    { "role": "user", "content": "Je veux organiser un apéro samedi soir" },
+    { "role": "assistant", "content": "Super ! À quelle heure, et où ?" },
+    { "role": "user", "content": "19 h chez moi" }
+  ]
+}
+```
+
+**Réponse 200**
+
+```json
+{
+  "result": true,
+  "reply": "Voici le récapitulatif… Vérifie la carte et appuie sur « Créer ».",
+  "draft": {
+    "title": "Apéro du samedi",
+    "type": "apero",
+    "date": "2026-12-19T19:00:00+01:00",
+    "format": "inPerson",
+    "place": "chez moi",
+    "visibility": "private",
+    "showGuestList": true
+  },
+  "onMap": false
+}
+```
+
+`draft` et `onMap` valent `null` tant que l'assistant n'a pas encore fait d'aperçu. `onMap: false` : pas d'adresse exacte, l'event n'apparaîtra pas sur la carte (afficher l'avertissement).
+
+**Erreurs**
+
+| Code | Cas                                                                     |
+| ---- | ----------------------------------------------------------------------- |
+| 400  | `messages` absent ou invalide (rôle, texte vide, trop long, trop de messages, ne finit pas par l'utilisateur) |
+| 401  | Non connecté                                                            |
+| 502  | Mistral ou le serveur MCP indisponible (le front propose le formulaire) |
 
 ---
 
