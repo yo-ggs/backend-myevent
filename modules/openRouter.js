@@ -18,7 +18,8 @@ const REASONS = { 401: 'llmKey', 402: 'llmCredit', 429: 'llmLimit' };
 
 // POST vers OpenRouter. body : un objet (envoyé en JSON) ou un FormData (fichier audio).
 // Renvoie la réponse JSON, ou lance une erreur avec sa cause.
-async function callOpenRouter(path, body) {
+// audio : true pour la synthèse vocale, qui renvoie le fichier audio lui-même (un Buffer), pas du JSON.
+async function callOpenRouter(path, body, { audio = false } = {}) {
   if (!process.env.OPEN_ROUTER_API_KEY) {
     throw assistantError('config', 'OPEN_ROUTER_API_KEY manquant dans le .env');
   }
@@ -36,6 +37,14 @@ async function callOpenRouter(path, body) {
     // Pas de réponse du tout (réseau, délai de 60 s dépassé)
     throw assistantError('llm', `OpenRouter injoignable : ${error.message}`);
   });
+
+  // Synthèse vocale réussie : le fichier audio (une erreur, elle, arrive en JSON comme les autres)
+  if (audio && response.ok) {
+    const bytes = await response.arrayBuffer().catch((error) => {
+      throw assistantError('llm', `Audio d’OpenRouter illisible : ${error.message}`);
+    });
+    return Buffer.from(bytes);
+  }
 
   // null si la réponse est illisible (pas du JSON, ou délai de 60 s dépassé pendant la lecture)
   const data = await response.json().catch(() => null);
