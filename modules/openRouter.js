@@ -37,9 +37,10 @@ async function callOpenRouter(path, body) {
     throw assistantError('llm', `OpenRouter injoignable : ${error.message}`);
   });
 
+  // null si la réponse est illisible (pas du JSON, ou délai de 60 s dépassé pendant la lecture)
   const data = await response.json().catch(() => null);
   // OpenRouter peut aussi répondre 200 avec un champ error (panne du fournisseur du modèle)
-  if (!response.ok || data?.error) {
+  if (!response.ok || !data || data.error) {
     const detail = `OpenRouter HTTP ${response.status} : ${JSON.stringify(data)?.slice(0, 300)}`;
     throw assistantError(REASONS[response.status] ?? 'llm', detail);
   }

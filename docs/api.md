@@ -712,7 +712,7 @@ Le front garde la conversation (texte seulement) et la renvoie **en entier** à 
 - `MCP_URL` (ex. `http://localhost:3001/mcp`) ;
 - `OPEN_ROUTER_MODEL` (facultatif, `anthropic/claude-haiku-5.5` par défaut) ;
 - `OPEN_ROUTER_TRANSCRIBE_MODEL` (facultatif, `openai/whisper-large-v3-turbo` par défaut : testé sur du français, exact, environ 1,4 s et 0,00003 $ par phrase) ;
-- `OPEN_ROUTER_IMAGE_MODEL` (facultatif, pour `POST /ai/cover-image` : `google/gemini-nano-banana-2.1` par défaut).
+- `OPEN_ROUTER_IMAGE_MODEL` (facultatif, pour `POST /ai/cover-image` : `black-forest-labs/flux-3-image-klein` par défaut).
 
 **Vitesse** :
 - à la voix, la transcription et la connexion au serveur MCP partent en même temps ;
@@ -799,9 +799,9 @@ En cas de panne, la réponse contient aussi `reason`, la cause, pour savoir d'o�
 
 ### POST /ai/cover-image
 
-Dessine une photo de couverture avec un modèle d'images d'OpenRouter (`modules/coverImage.js`, modèle `OPEN_ROUTER_IMAGE_MODEL`, `google/gemini-nano-banana-2.1` par défaut). L'app l'appelle quand l'assistant a demandé une image (`cover`). Elle enregistre l'image dans un fichier, puis l'envoie avec `POST /events` comme une photo de la galerie.
+Dessine une photo de couverture avec un modèle d'images d'OpenRouter (`modules/coverImage.js`, route `/api/v1/images` d'OpenRouter, modèle `OPEN_ROUTER_IMAGE_MODEL`, `black-forest-labs/flux-3-image-klein` par défaut). L'app l'appelle quand l'assistant a demandé une image (`cover`). Elle enregistre l'image dans un fichier, puis l'envoie avec `POST /events` comme une photo de la galerie.
 
-Choix du modèle (15/12/2026, même description pour 3 modèles) : Nano Banana 2.1 (~9 s, ~0,04 $, la plus fidèle), Flux 3 klein (~7 s, ~0,01 $, moins fidèle), Seedream 5.5 (~18 s, 5,7 Mo : trop lourde).
+Choix du modèle (15/12/2026, même description pour 3 modèles) : Nano Banana 2.1 (~9 s, ~0,04 $, la plus fidèle), Flux 3 klein (~6 s, ~0,01 $, un peu moins fidèle), Seedream 5.5 (~18 s, 5,7 Mo : trop lourde). Nano Banana a d'abord été choisi, mais Google refuse depuis le 15/12 les demandes d'OpenRouter (erreur 403 « account flagged », pour tous les modèles Google) : Flux 3 klein est donc le modèle par défaut. Pour revenir à Nano Banana sans toucher au code : `OPEN_ROUTER_IMAGE_MODEL=google/gemini-nano-banana-2.1`.
 
 La demande au modèle contient la description, le titre et le type (nom lisible : « apéro »), et interdit tout texte dans l'image. Format paysage 3:2.
 
@@ -817,7 +817,7 @@ La demande au modèle contient la description, le titre et le type (nom lisible 
 { "description": "Des amis qui trinquent sur une terrasse au coucher du soleil", "title": "Apéro à Lyon", "type": "apero" }
 ```
 
-**Réponse 200** (environ 9 s, image JPEG d'environ 1 Mo, encodée en base64)
+**Réponse 200** (environ 6 s, image JPEG 1248×832, encodée en base64)
 
 ```json
 { "result": true, "image": { "mimeType": "image/jpeg", "base64": "/9j/4AAQSkZJRg..." } }

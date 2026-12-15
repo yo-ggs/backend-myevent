@@ -8,12 +8,10 @@ beforeEach(() => {
   global.fetch = jest.fn();
 });
 
-// Réponse d'OpenRouter avec une image (format chat/completions, image en « data URL »)
-const imageAnswer = (url) => ({
+// Réponse d'OpenRouter avec une image (route /images : l'image en base64, avec son type)
+const imageAnswer = (b64_json, media_type) => ({
   ok: true,
-  json: async () => ({
-    choices: [{ message: { role: 'assistant', images: [{ image_url: { url } }] } }],
-  }),
+  json: async () => ({ data: [{ b64_json, media_type }] }),
 });
 const sentBody = () => JSON.parse(fetch.mock.calls[0][1].body);
 
@@ -38,22 +36,29 @@ describe('coverPrompt', () => {
 
 describe('generateCover', () => {
   it('demande une image paysage au modèle choisi, et renvoie son type et son contenu', async () => {
-    fetch.mockResolvedValue(imageAnswer('data:image/jpeg;base64,QUJD'));
+    fetch.mockResolvedValue(imageAnswer('QUJD', 'image/jpeg'));
 
     const image = await generateCover({ description: 'Une table de raclette' });
 
-    expect(fetch.mock.calls[0][0]).toBe('https://openrouter.ai/api/v1/chat/completions');
+    expect(fetch.mock.calls[0][0]).toBe('https://openrouter.ai/api/v1/images');
     const body = sentBody();
-    expect(body.model).toBe('google/gemini-nano-banana-2.1');
-    expect(body.modalities).toEqual(['image', 'text']);
-    expect(body.image_config).toEqual({ aspect_ratio: '3:2' });
-    expect(body.messages[0].content).toContain('Une table de raclette');
+    expect(body.model).toBe('black-forest-labs/flux-3-image-klein');
+    expect(body.aspect_ratio).toBe('3:2');
+    expect(body.prompt).toContain('Une table de raclette');
     expect(image).toEqual({ mimeType: 'image/jpeg', base64: 'QUJD' });
+  });
+
+  it('sans type dans la réponse, l’image est en JPEG', async () => {
+    fetch.mockResolvedValue(imageAnswer('QUJD'));
+
+    const image = await generateCover({ description: 'Une fête' });
+
+    expect(image.mimeType).toBe('image/jpeg');
   });
 
   it('utilise le modèle choisi dans OPEN_ROUTER_IMAGE_MODEL', async () => {
     process.env.OPEN_ROUTER_IMAGE_MODEL = 'autre/modele-image';
-    fetch.mockResolvedValue(imageAnswer('data:image/png;base64,QUJD'));
+    fetch.mockResolvedValue(imageAnswer('QUJD', 'image/png'));
 
     await generateCover({ description: 'Une fête' });
 
@@ -63,11 +68,25 @@ describe('generateCover', () => {
   it('réponse sans image → erreur « image »', async () => {
     fetch.mockResolvedValue({
       ok: true,
-      json: async () => ({ choices: [{ message: { content: 'Je ne peux pas.' } }] }),
+      json: async () => ({ data: [] }),
     });
 
     await expect(generateCover({ description: 'Une fête' })).rejects.toMatchObject({
       reason: 'image',
+    });
+  });
+
+  it('réponse illisible (délai dépassé pendant la lecture) → erreur « llm »', async () => {
+    fetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new Error('The operation was aborted due to timeout');
+      },
+    });
+
+    await expect(generateCover({ description: 'Une fête' })).rejects.toMatchObject({
+      reason: 'llm',
     });
   });
 

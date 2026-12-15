@@ -1,11 +1,12 @@
-// Photo de couverture dessinée par l'IA (route POST /ai/cover-image), avec OpenRouter.
-// Changer de modèle : la variable OPEN_ROUTER_IMAGE_MODEL (un modèle qui sort des images
-// par chat/completions, avec modalities).
+// Photo de couverture dessinée par l'IA (route POST /ai/cover-image), avec OpenRouter
+// (route /images, qui accepte tous les modèles d'images : Flux, Nano Banana...).
+// Changer de modèle : la variable OPEN_ROUTER_IMAGE_MODEL.
 const { assistantError, callOpenRouter } = require('./openRouter');
 
-// Choisi le 15/12/2026 après l'essai de 3 modèles sur la même description :
-// ~9 s, ~0,04 $ l'image, la plus fidèle à la description, ~1 Mo en JPEG
-const DEFAULT_IMAGE_MODEL = 'google/gemini-nano-banana-2.1';
+// Flux 3 klein : ~6 s, ~0,01 $ l'image, JPEG 1248×832. Nano Banana 2.1 (google/gemini-nano-banana-2.1,
+// un peu plus fidèle, ~9 s, ~0,04 $) est refusé par Google chez OpenRouter depuis le 15/12/2026
+// (erreur 403 « account flagged ») : on y reviendra avec OPEN_ROUTER_IMAGE_MODEL quand il remarchera.
+const DEFAULT_IMAGE_MODEL = 'black-forest-labs/flux-3-image-klein';
 
 // Le nom lisible des types de l'app (un type libre, « Baptême », est gardé tel quel)
 const TYPE_NAMES = {
@@ -29,19 +30,17 @@ function coverPrompt({ description, title, type }) {
 
 // Renvoie { mimeType, base64 } : l'image au format paysage 3:2 (la couverture de l'app est en 7:5)
 async function generateCover({ description, title, type }) {
-  const data = await callOpenRouter('/chat/completions', {
+  const data = await callOpenRouter('/images', {
     model: process.env.OPEN_ROUTER_IMAGE_MODEL || DEFAULT_IMAGE_MODEL,
-    messages: [{ role: 'user', content: coverPrompt({ description, title, type }) }],
-    modalities: ['image', 'text'],
-    image_config: { aspect_ratio: '3:2' },
+    prompt: coverPrompt({ description, title, type }),
+    aspect_ratio: '3:2',
   });
-  // L'image arrive en « data URL » : data:image/jpeg;base64,....
-  const url = data.choices?.[0]?.message?.images?.[0]?.image_url?.url ?? '';
-  const match = url.match(/^data:(image\/[\w.+-]+);base64,(.+)$/);
-  if (!match) {
+  // L'image arrive en base64, avec son type : { data: [{ b64_json, media_type }] }
+  const image = data.data?.[0];
+  if (!image?.b64_json) {
     throw assistantError('image', `Réponse sans image : ${JSON.stringify(data).slice(0, 300)}`);
   }
-  return { mimeType: match[1], base64: match[2] };
+  return { mimeType: image.media_type ?? 'image/jpeg', base64: image.b64_json };
 }
 
 module.exports = { generateCover, coverPrompt };
