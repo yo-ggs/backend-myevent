@@ -82,7 +82,7 @@ describe('POST /ai/event-assistant', () => {
     expect(runEventAssistant).not.toHaveBeenCalled();
   });
 
-  it('répond 502 quand l’assistant est indisponible (Claude ou serveur MCP)', async () => {
+  it('répond 502 quand l’assistant est indisponible (Mistral ou serveur MCP)', async () => {
     const { auth } = await createLoggedUser('token-ai');
     runEventAssistant.mockRejectedValue(new Error('fetch failed'));
     jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -91,5 +91,18 @@ describe('POST /ai/event-assistant', () => {
 
     expect(res.statusCode).toBe(502);
     expect(res.body.error).toContain('indisponible');
+  });
+
+  it('répond 429 quand la limite de requêtes Mistral est atteinte', async () => {
+    const { auth } = await createLoggedUser('token-ai');
+    runEventAssistant.mockRejectedValue(
+      Object.assign(new Error('Mistral HTTP 429'), { status: 429 }),
+    );
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = await ask({ messages: conversation }, auth);
+
+    expect(res.statusCode).toBe(429);
+    expect(res.body.error).toContain('Réessaie dans une minute');
   });
 });

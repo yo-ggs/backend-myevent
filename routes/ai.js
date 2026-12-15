@@ -54,6 +54,13 @@ router.post('/event-assistant', async (req, res) => {
     return res.json({ result: true, reply, draft, onMap });
   } catch (error) {
     console.error('Erreur assistant IA', error.message);
+    // Limite de requêtes Mistral atteinte (2 par minute avec l'offre gratuite)
+    if (error.status === 429) {
+      return res.status(429).json({
+        result: false,
+        error: 'Trop de demandes à l’assistant. Réessaie dans une minute.',
+      });
+    }
     return res.status(502).json({
       result: false,
       error: 'L’assistant est indisponible pour le moment. Réessaie, ou utilise le formulaire.',

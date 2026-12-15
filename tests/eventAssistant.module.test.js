@@ -83,7 +83,7 @@ describe('runEventAssistant', () => {
     expect(options.headers.Authorization).toBe('Bearer cle-test');
 
     const body = sentBody(0);
-    expect(body.model).toBe('mistral-small-latest');
+    expect(body.model).toBe('ministral-14b-latest');
     expect(body.messages[0].role).toBe('system');
     expect(body.messages[0].content).toContain('PROMPT DU SERVEUR MCP');
     expect(body.messages[0].content).toContain('bouton « Créer »');
@@ -185,6 +185,14 @@ describe('runEventAssistant', () => {
     expect(sentBody(1).messages[3].content).toContain('indisponible');
   });
 
+  it('retire le gras et les titres markdown de la réponse', async () => {
+    fetch.mockResolvedValueOnce(textAnswer('## Récap\nAppuie sur **« Créer »** ou __modifie__.'));
+
+    const result = await runEventAssistant({ token: 'token-ai', messages });
+
+    expect(result.reply).toBe('Récap\nAppuie sur « Créer » ou modifie.');
+  });
+
   it('s’arrête après 5 allers-retours d’outils', async () => {
     fetch.mockImplementation(async () => toolCall('search_address', { query: 'paris' }));
     mcp.callTool.mockResolvedValue({ content: [{ type: 'text', text: '1. Paris' }] });
@@ -206,5 +214,17 @@ describe('runEventAssistant', () => {
       'Mistral HTTP 401',
     );
     expect(mcp.close).toHaveBeenCalled();
+  });
+
+  it('donne le code HTTP de Mistral dans l’erreur (429 = limite de requêtes)', async () => {
+    fetch.mockResolvedValue({
+      ok: false,
+      status: 429,
+      json: async () => ({ message: 'Rate limit exceeded' }),
+    });
+
+    await expect(runEventAssistant({ token: 'token-ai', messages })).rejects.toMatchObject({
+      status: 429,
+    });
   });
 });

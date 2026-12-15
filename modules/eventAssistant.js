@@ -8,7 +8,9 @@
 const { Client, StreamableHTTPClientTransport } = require('@modelcontextprotocol/client');
 
 const MISTRAL_URL = 'https://api.mistral.ai/v1/chat/completions';
-const DEFAULT_MODEL = 'mistral-small-latest';
+// Avec l'offre gratuite (testé le 15/12/2026), mistral-small et mistral-medium sont à 0 requête
+// par minute ; ministral-14b passe, à 2 requêtes par minute.
+const DEFAULT_MODEL = 'ministral-14b-latest';
 
 // Garde-fou : au plus 5 allers-retours d'outils par message de l'utilisateur
 const MAX_TOOL_ROUNDS = 5;
@@ -24,6 +26,11 @@ const APP_RULES = [
   "dis à l'utilisateur de la vérifier et d'appuyer sur « Créer », ou de te dire ce qu'il veut changer.",
   "Réponds en texte simple, sans markdown (l'app n'affiche ni gras ni titres).",
 ].join('\n');
+
+// L'app affiche du texte brut : on retire le gras et les titres markdown que le modèle met parfois
+function withoutMarkdown(text) {
+  return text.replace(/\*\*|__/g, '').replace(/^#+\s*/gm, '');
+}
 
 const LOST_REPLY = 'Je me suis un peu perdu. Peux-tu me redire ce que tu veux changer ?';
 
@@ -86,7 +93,11 @@ async function askMistral(messages, tools) {
   });
   const data = await response.json();
   if (!response.ok) {
-    throw new Error(`Mistral HTTP ${response.status} : ${JSON.stringify(data).slice(0, 200)}`);
+    const error = new Error(
+      `Mistral HTTP ${response.status} : ${JSON.stringify(data).slice(0, 200)}`,
+    );
+    error.status = response.status; // 429 = trop de requêtes : la route le dit à l'utilisateur
+    throw error;
   }
   return data.choices[0];
 }
@@ -126,7 +137,8 @@ async function runEventAssistant({ token, messages }) {
 
       // Plus d'outil demandé : la réponse est le texte de Mistral
       if (finish_reason !== 'tool_calls' || !message.tool_calls?.length) {
-        return { reply: messageText(message.content) || LOST_REPLY, draft, onMap };
+        const reply = withoutMarkdown(messageText(message.content));
+        return { reply: reply || LOST_REPLY, draft, onMap };
       }
 
       // Mistral demande un ou plusieurs outils : on les appelle sur le serveur MCP,
