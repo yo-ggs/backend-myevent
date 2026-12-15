@@ -203,28 +203,73 @@ describe('runEventAssistant', () => {
     expect(result.reply).toContain('redire');
   });
 
-  it('lève une erreur (→ 502) quand Mistral répond en erreur, et ferme la connexion MCP', async () => {
-    fetch.mockResolvedValue({
-      ok: false,
-      status: 401,
-      json: async () => ({ message: 'Unauthorized' }),
-    });
+  // ---------- Erreurs : chaque panne a sa cause (reason), pour un message clair dans l'app ----------
 
-    await expect(runEventAssistant({ token: 'token-ai', messages })).rejects.toThrow(
-      'Mistral HTTP 401',
-    );
+  // Fausse réponse d'erreur de Mistral (reqPerMinute : l'en-tête de limite de requêtes)
+  const mistralError = (status, reqPerMinute) => ({
+    ok: false,
+    status,
+    headers: new Headers(
+      reqPerMinute === undefined ? {} : { 'x-ratelimit-limit-req-minute': reqPerMinute },
+    ),
+    json: async () => ({ message: 'erreur' }),
+  });
+
+  it('clé refusée par Mistral (401) → mistralKey, et ferme la connexion MCP', async () => {
+    fetch.mockResolvedValue(mistralError(401));
+
+    await expect(runEventAssistant({ token: 'token-ai', messages })).rejects.toMatchObject({
+      reason: 'mistralKey',
+      message: expect.stringContaining('Mistral HTTP 401'),
+    });
     expect(mcp.close).toHaveBeenCalled();
   });
 
-  it('donne le code HTTP de Mistral dans l’erreur (429 = limite de requêtes)', async () => {
-    fetch.mockResolvedValue({
-      ok: false,
-      status: 429,
-      json: async () => ({ message: 'Rate limit exceeded' }),
-    });
+  it('trop de requêtes (429) → mistralLimit', async () => {
+    fetch.mockResolvedValue(mistralError(429, '2'));
 
     await expect(runEventAssistant({ token: 'token-ai', messages })).rejects.toMatchObject({
-      status: 429,
+      reason: 'mistralLimit',
     });
+  });
+
+  it('429 avec une limite à 0 requête par minute → mistralModel (modèle non autorisé)', async () => {
+    fetch.mockResolvedValue(mistralError(429, '0'));
+
+    await expect(runEventAssistant({ token: 'token-ai', messages })).rejects.toMatchObject({
+      reason: 'mistralModel',
+    });
+  });
+
+  it('autre erreur ou Mistral injoignable → mistral', async () => {
+    fetch.mockResolvedValueOnce(mistralError(500));
+    await expect(runEventAssistant({ token: 'token-ai', messages })).rejects.toMatchObject({
+      reason: 'mistral',
+    });
+
+    fetch.mockRejectedValueOnce(new Error('fetch failed'));
+    await expect(runEventAssistant({ token: 'token-ai', messages })).rejects.toMatchObject({
+      reason: 'mistral',
+      message: expect.stringContaining('Mistral injoignable'),
+    });
+  });
+
+  it('serveur MCP injoignable → mcp, sans appeler Mistral', async () => {
+    mcp.connect.mockRejectedValue(new Error('fetch failed'));
+
+    await expect(runEventAssistant({ token: 'token-ai', messages })).rejects.toMatchObject({
+      reason: 'mcp',
+      message: expect.stringContaining('http://mcp.test/mcp'),
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('MCP_URL ou MISTRAL_API_KEY manquant → config', async () => {
+    delete process.env.MCP_URL;
+
+    await expect(runEventAssistant({ token: 'token-ai', messages })).rejects.toMatchObject({
+      reason: 'config',
+    });
+    expect(Client).not.toHaveBeenCalled();
   });
 });

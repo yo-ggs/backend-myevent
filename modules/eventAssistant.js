@@ -36,6 +36,12 @@ function withoutMarkdown(text) {
 
 const LOST_REPLY = 'Je me suis un peu perdu. Peux-tu me redire ce que tu veux changer ?';
 
+// Une erreur avec sa cause (reason), pour que la route affiche un message clair :
+// config, mcp, mistralLimit, mistralModel, mistralKey ou mistral (voir ERRORS dans routes/ai.js)
+function assistantError(reason, message) {
+  return Object.assign(new Error(message), { reason });
+}
+
 // Se connecte au serveur MCP en se présentant avec le token de l'utilisateur
 async function connectMcp(token) {
   const mcp = new Client({ name: 'myevent-backend', version: '1.0.0' });
@@ -92,14 +98,20 @@ async function askMistral(messages, tools) {
       tool_choice: 'auto', // le modèle décide s'il appelle un outil ou s'il répond
     }),
     signal: AbortSignal.timeout(30000),
+  }).catch((error) => {
+    // Pas de réponse du tout (réseau, délai de 30 s dépassé)
+    throw assistantError('mistral', `Mistral injoignable : ${error.message}`);
   });
-  const data = await response.json();
+  const data = await response.json().catch(() => null);
   if (!response.ok) {
-    const error = new Error(
-      `Mistral HTTP ${response.status} : ${JSON.stringify(data).slice(0, 200)}`,
-    );
-    error.status = response.status; // 429 = trop de requêtes : la route le dit à l'utilisateur
-    throw error;
+    const detail = `Mistral HTTP ${response.status} : ${JSON.stringify(data)?.slice(0, 200)}`;
+    if (response.status === 401) throw assistantError('mistralKey', detail);
+    if (response.status === 429) {
+      // Limite à 0 requête par minute : ce modèle n'est pas ouvert à cette clé (offre gratuite)
+      const modelBlocked = response.headers.get('x-ratelimit-limit-req-minute') === '0';
+      throw assistantError(modelBlocked ? 'mistralModel' : 'mistralLimit', detail);
+    }
+    throw assistantError('mistral', detail);
   }
   return data.choices[0];
 }
@@ -110,18 +122,34 @@ function toolArguments(call) {
   return typeof args === 'string' ? JSON.parse(args || '{}') : args;
 }
 
+// Connexion au serveur MCP, puis ses outils et son prompt.
+// Toute panne ici (adresse fausse, serveur éteint ou en veille) devient une erreur « mcp ».
+async function openMcp(token) {
+  let mcp;
+  try {
+    mcp = await connectMcp(token);
+    const { tools } = await mcp.listTools();
+    const prompt = await mcp.getPrompt({ name: 'creer-evenement', arguments: {} });
+    return { mcp, tools, prompt };
+  } catch (error) {
+    await mcp?.close().catch(() => {});
+    throw assistantError('mcp', `Serveur MCP (${process.env.MCP_URL}) : ${error.message}`);
+  }
+}
+
 // messages : la conversation en texte, [{ role: 'user' | 'assistant', content: '...' }]
 // Renvoie { reply, draft, onMap } : draft = dernier brouillon vérifié par preview_event (ou null)
 async function runEventAssistant({ token, messages }) {
-  const mcp = await connectMcp(token);
+  if (!process.env.MISTRAL_API_KEY || !process.env.MCP_URL) {
+    throw assistantError('config', 'MISTRAL_API_KEY ou MCP_URL manquant dans le .env');
+  }
+  const { mcp, tools, prompt } = await openMcp(token);
 
   try {
     // 1. Les outils du serveur MCP, sauf ceux cachés dans l'app
-    const { tools } = await mcp.listTools();
     const mistralTools = tools.filter((t) => !HIDDEN_TOOLS.includes(t.name)).map(toMistralTool);
 
     // 2. Le prompt du serveur MCP (questions à poser, date du jour) + les règles propres à l'app
-    const prompt = await mcp.getPrompt({ name: 'creer-evenement', arguments: {} });
     const system = `${prompt.messages[0].content.text}\n\n${APP_RULES}`;
 
     // 3. La boucle

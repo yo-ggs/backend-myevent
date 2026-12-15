@@ -755,8 +755,19 @@ Le premier et le dernier message sont ceux de l'utilisateur.
 | ---- | ----------------------------------------------------------------------- |
 | 400  | `messages` absent ou invalide (rôle, texte vide, trop long, trop de messages, ne finit pas par l'utilisateur) |
 | 401  | Non connecté                                                            |
-| 429  | Limite de requêtes Mistral atteinte : « Réessaie dans une minute »        |
-| 502  | Mistral ou le serveur MCP indisponible (le front propose le formulaire) |
+| 4xx/5xx | Panne de l'assistant : voir le tableau ci-dessous |
+
+En cas de panne, la réponse contient aussi `reason`, la cause, pour savoir d'où vient le problème. Le détail technique (code HTTP de Mistral, adresse du serveur MCP) est dans les logs du serveur (Render → Logs, ligne `Erreur assistant IA`).
+
+| `reason`       | Code | Cause                                                                                      |
+| -------------- | ---- | ------------------------------------------------------------------------------------------ |
+| `mcp`          | 502  | Serveur MCP injoignable : `MCP_URL` fausse, serveur arrêté ou en veille (Render)           |
+| `mistralLimit` | 429  | Trop de requêtes à Mistral (2 par minute avec l'offre gratuite) : réessayer dans une minute |
+| `mistralModel` | 502  | Le modèle de `MISTRAL_MODEL` n'est pas autorisé avec cette clé (limite à 0 requête)        |
+| `mistralKey`   | 502  | Clé `MISTRAL_API_KEY` refusée par Mistral                                                  |
+| `mistral`      | 502  | Mistral injoignable ou en erreur                                                           |
+| `config`       | 500  | `MISTRAL_API_KEY` ou `MCP_URL` absent du `.env`                                            |
+| `unknown`      | 502  | Autre panne                                                                                |
 
 ---
 

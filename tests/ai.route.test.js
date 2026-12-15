@@ -82,27 +82,35 @@ describe('POST /ai/event-assistant', () => {
     expect(runEventAssistant).not.toHaveBeenCalled();
   });
 
-  it('répond 502 quand l’assistant est indisponible (Mistral ou serveur MCP)', async () => {
+  // Chaque cause de panne a son code et son message, pour savoir d'où vient le problème
+  it.each([
+    ['mcp', 502, 'Serveur MCP injoignable'],
+    ['mistralLimit', 429, 'trop de demandes'],
+    ['mistralModel', 502, 'MISTRAL_MODEL'],
+    ['mistralKey', 502, 'MISTRAL_API_KEY'],
+    ['mistral', 502, 'Mistral ne répond pas'],
+    ['config', 500, 'mal configuré'],
+  ])('panne « %s » → %i avec un message clair', async (reason, status, text) => {
     const { auth } = await createLoggedUser('token-ai');
-    runEventAssistant.mockRejectedValue(new Error('fetch failed'));
+    runEventAssistant.mockRejectedValue(Object.assign(new Error('détail technique'), { reason }));
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = await ask({ messages: conversation }, auth);
+
+    expect(res.statusCode).toBe(status);
+    expect(res.body).toMatchObject({ result: false, reason });
+    expect(res.body.error).toContain(text);
+  });
+
+  it('panne inconnue → 502 « indisponible »', async () => {
+    const { auth } = await createLoggedUser('token-ai');
+    runEventAssistant.mockRejectedValue(new Error('bug'));
     jest.spyOn(console, 'error').mockImplementation(() => {});
 
     const res = await ask({ messages: conversation }, auth);
 
     expect(res.statusCode).toBe(502);
+    expect(res.body).toMatchObject({ reason: 'unknown' });
     expect(res.body.error).toContain('indisponible');
-  });
-
-  it('répond 429 quand la limite de requêtes Mistral est atteinte', async () => {
-    const { auth } = await createLoggedUser('token-ai');
-    runEventAssistant.mockRejectedValue(
-      Object.assign(new Error('Mistral HTTP 429'), { status: 429 }),
-    );
-    jest.spyOn(console, 'error').mockImplementation(() => {});
-
-    const res = await ask({ messages: conversation }, auth);
-
-    expect(res.statusCode).toBe(429);
-    expect(res.body.error).toContain('Réessaie dans une minute');
   });
 });

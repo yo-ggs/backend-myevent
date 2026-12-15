@@ -9,6 +9,30 @@ const router = express.Router();
 const MAX_MESSAGES = 30;
 const MAX_LENGTH = 2000;
 
+// Le message affiché pour chaque cause de panne (error.reason, donné par modules/eventAssistant.js).
+// Il dit d'où vient le problème : Mistral, le serveur MCP ou la configuration du backend.
+const ERRORS = {
+  config: { status: 500, error: 'Assistant mal configuré : MISTRAL_API_KEY ou MCP_URL manquant.' },
+  mcp: {
+    status: 502,
+    error: 'Serveur MCP injoignable. S’il est en veille (Render), réessaie dans une minute.',
+  },
+  mistralLimit: {
+    status: 429,
+    error: 'Mistral : trop de demandes (limite par minute). Réessaie dans une minute.',
+  },
+  mistralModel: {
+    status: 502,
+    error: 'Mistral : ce modèle n’est pas autorisé avec cette clé. Vérifie MISTRAL_MODEL.',
+  },
+  mistralKey: { status: 502, error: 'Mistral : clé refusée. Vérifie MISTRAL_API_KEY.' },
+  mistral: { status: 502, error: 'Mistral ne répond pas. Réessaie dans une minute.' },
+};
+const UNKNOWN_ERROR = {
+  status: 502,
+  error: 'L’assistant est indisponible pour le moment. Réessaie, ou utilise le formulaire.',
+};
+
 // Vrai si messages est une conversation texte valide qui commence et finit par l'utilisateur
 function isValidConversation(messages) {
   return (
@@ -53,18 +77,12 @@ router.post('/event-assistant', async (req, res) => {
     const { reply, draft, onMap } = await runEventAssistant({ token: user.token, messages });
     return res.json({ result: true, reply, draft, onMap });
   } catch (error) {
-    console.error('Erreur assistant IA', error.message);
-    // Limite de requêtes Mistral atteinte (2 par minute avec l'offre gratuite)
-    if (error.status === 429) {
-      return res.status(429).json({
-        result: false,
-        error: 'Trop de demandes à l’assistant. Réessaie dans une minute.',
-      });
-    }
-    return res.status(502).json({
-      result: false,
-      error: 'L’assistant est indisponible pour le moment. Réessaie, ou utilise le formulaire.',
-    });
+    // Le détail technique (code HTTP, adresse…) reste dans les logs du serveur (Render → Logs)
+    console.error('Erreur assistant IA', error.reason ?? 'inconnue', error.message);
+    const { status, error: message } = ERRORS[error.reason] ?? UNKNOWN_ERROR;
+    return res
+      .status(status)
+      .json({ result: false, error: message, reason: error.reason ?? 'unknown' });
   }
 });
 
