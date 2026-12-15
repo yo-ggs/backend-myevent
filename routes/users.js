@@ -11,11 +11,19 @@ const Notification = require('../models/notifications');
 const htmlPage = require('../modules/htmlPage');
 const User = require('../models/users');
 const cloudinary = require('../config/cloudinary');
+const deleteCloudinaryMedia = require('../modules/deleteCloudinaryMedia');
 const sendEmail = require('../modules/sendEmail');
 const emailLayout = require('../modules/emailLayout');
-const getUserFromHeaders = require('../modules/auth');
+const requireAuth = require('../middlewares/requireAuth');
 
 const router = express.Router();
+
+// requireAuth exclut le hash du compte transmis à la route.
+async function verifyPassword(userId, password) {
+  const account = await User.findById(userId).select('password');
+  if (!account?.password) return false;
+  return bcrypt.compare(password, account.password);
+}
 
 /* Créer son compte */
 router.post('/signup', async (req, res) => {
@@ -120,12 +128,8 @@ router.get('/verify/:token', async (req, res) => {
 });
 
 /* Renvoyer l'e-mail de validation (nouveau token) */
-router.post('/resend-email', async (req, res) => {
-  //retrouve le user connecté grâce au header Authorization: Bearer <token>
-  const user = await getUserFromHeaders(req.headers);
-  if (!user) {
-    return res.status(401).json({ result: false, error: 'Non connecté.' });
-  }
+router.post('/resend-email', requireAuth(), async (req, res) => {
+  const user = req.user;
   if (user.isVerified) {
     return res.status(400).json({ result: false, error: 'Adresse e-mail déjà validée.' });
   }
@@ -201,23 +205,16 @@ router.post('/signin', async (req, res) => {
 });
 
 /* Se déconnecter : un nouveau token remplace l'ancien, qui ne marche plus */
-router.post('/signout', async (req, res) => {
-  const user = await getUserFromHeaders(req.headers);
-  if (!user) {
-    return res.status(401).json({ result: false, error: 'Non connecté.' });
-  }
+router.post('/signout', requireAuth(), async (req, res) => {
+  const user = req.user;
   // le nouveau token sera renvoyé à la prochaine connexion (signin)
   await User.updateOne({ _id: user._id }, { token: uid2(32) });
   return res.json({ result: true });
 });
 
 /* Infos du user connecté (utilisée par l'écran de validation pour savoir si isVerified est passé à true) */
-router.get('/me', async (req, res) => {
-  //retrouve le user connecté grâce au header Authorization: Bearer <token>
-  const user = await getUserFromHeaders(req.headers);
-  if (!user) {
-    return res.status(401).json({ result: false, error: 'Non connecté.' });
-  }
+router.get('/me', requireAuth(), async (req, res) => {
+  const user = req.user;
   // Compteurs de l'écran Profil
   const created = await Participant.countDocuments({ user: user._id, role: 'organiser' });
   // Events acceptés, sans ceux qu'on a créés (sinon ils seraient comptés deux fois)
@@ -249,11 +246,8 @@ router.get('/me', async (req, res) => {
 });
 
 /* Modifier son prénom et son nom (modale « Modifier » du Profil) */
-router.put('/me', async (req, res) => {
-  const user = await getUserFromHeaders(req.headers);
-  if (!user) {
-    return res.status(401).json({ result: false, error: 'Non connecté.' });
-  }
+router.put('/me', requireAuth(), async (req, res) => {
+  const user = req.user;
 
   // ?. : si le champ est absent, on obtient undefined au lieu d'une erreur
   const firstname = req.body?.firstname?.trim();
@@ -278,11 +272,8 @@ router.put('/me', async (req, res) => {
 });
 
 /* Changer sa photo de profil (modale « Modifier » du Profil) */
-router.put('/me/avatar', async (req, res) => {
-  const user = await getUserFromHeaders(req.headers);
-  if (!user) {
-    return res.status(401).json({ result: false, error: 'Non connecté.' });
-  }
+router.put('/me/avatar', requireAuth(), async (req, res) => {
+  const user = req.user;
 
   // même nom de champ qu'à l'inscription : « photo »
   const photo = req.files?.photo;
@@ -317,11 +308,8 @@ router.put('/me/avatar', async (req, res) => {
 });
 
 /* Changer son mot de passe (modale « Modifier mon mot de passe » du Profil) */
-router.put('/me/password', async (req, res) => {
-  const user = await getUserFromHeaders(req.headers);
-  if (!user) {
-    return res.status(401).json({ result: false, error: 'Non connecté.' });
-  }
+router.put('/me/password', requireAuth(), async (req, res) => {
+  const user = req.user;
 
   const { currentPassword, newPassword } = req.body ?? {};
   if (!currentPassword || !newPassword) {
@@ -331,9 +319,7 @@ router.put('/me/password', async (req, res) => {
     });
   }
 
-  // getUserFromHeaders ne renvoie pas le mot de passe : on relit le user avec son hash
-  const userWithPassword = await User.findById(user._id);
-  if (!bcrypt.compareSync(currentPassword, userWithPassword.password)) {
+  if (!(await verifyPassword(user._id, currentPassword))) {
     return res.status(403).json({ result: false, error: 'Mot de passe actuel incorrect.' });
   }
 
@@ -345,11 +331,8 @@ router.put('/me/password', async (req, res) => {
 });
 
 /* Demander à changer son adresse email : l'adresse ne change qu'au clic sur le lien */
-router.put('/me/email', async (req, res) => {
-  const user = await getUserFromHeaders(req.headers);
-  if (!user) {
-    return res.status(401).json({ result: false, error: 'Non connecté.' });
-  }
+router.put('/me/email', requireAuth(), async (req, res) => {
+  const user = req.user;
 
   // même format que le champ email du modèle : minuscules, sans espaces
   const newEmail = req.body?.newEmail?.trim().toLowerCase();
@@ -361,9 +344,7 @@ router.put('/me/email', async (req, res) => {
     });
   }
 
-  // getUserFromHeaders ne renvoie pas le mot de passe : on relit le user avec son hash
-  const userWithPassword = await User.findById(user._id);
-  if (!bcrypt.compareSync(password, userWithPassword.password)) {
+  if (!(await verifyPassword(user._id, password))) {
     return res.status(403).json({ result: false, error: 'Mot de passe incorrect.' });
   }
 
@@ -554,20 +535,15 @@ router.post('/reset-password/:token', async (req, res) => {
 
 /* Supprimer son compte (écran Profil) : demande le mot de passe.
    Supprime aussi les events qu'il organise, et toutes ses traces dans les autres events. */
-router.delete('/me', async (req, res) => {
-  const user = await getUserFromHeaders(req.headers);
-  if (!user) {
-    return res.status(401).json({ result: false, error: 'Non connecté.' });
-  }
+router.delete('/me', requireAuth(), async (req, res) => {
+  const user = req.user;
 
   const password = req.body?.password;
   if (!password) {
     return res.status(400).json({ result: false, error: 'Mot de passe obligatoire.' });
   }
 
-  // getUserFromHeaders ne renvoie pas le mot de passe : on relit le user avec son hash
-  const userWithPassword = await User.findById(user._id);
-  if (!bcrypt.compareSync(password, userWithPassword.password)) {
+  if (!(await verifyPassword(user._id, password))) {
     return res.status(403).json({ result: false, error: 'Mot de passe incorrect.' });
   }
 
@@ -613,16 +589,7 @@ router.delete('/me', async (req, res) => {
   await User.deleteOne({ _id: user._id });
 
   // 6. Cloudinary : allSettled, un échec d'image ne bloque pas la suppression du compte
-  const results = await Promise.allSettled(
-    images.map((media) =>
-      media.resourceType === 'video'
-        ? cloudinary.uploader.destroy(media.publicId, { resource_type: 'video' })
-        : cloudinary.uploader.destroy(media.publicId),
-    ),
-  );
-  results
-    .filter((result) => result.status === 'rejected')
-    .forEach((result) => console.error('Erreur suppression Cloudinary', result.reason?.message));
+  await deleteCloudinaryMedia(images);
 
   return res.json({ result: true });
 });
@@ -658,11 +625,8 @@ function startOfWord(word) {
 }
 
 /* Chercher des users par prénom ou nom (écran 04c « Inviter ») */
-router.get('/search', async (req, res) => {
-  const user = await getUserFromHeaders(req.headers);
-  if (!user) {
-    return res.status(401).json({ result: false, error: 'Non connecté.' });
-  }
+router.get('/search', requireAuth(), async (req, res) => {
+  const user = req.user;
 
   const q = (req.query.q || '').trim();
   if (!q) return res.json({ result: true, users: [] }); // dès la 1re lettre

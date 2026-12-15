@@ -1,7 +1,7 @@
 const express = require('express');
 const mongoose = require('mongoose');
 
-const getUserFromHeaders = require('../modules/auth');
+const requireAuth = require('../middlewares/requireAuth');
 const { getEventAccess } = require('../modules/eventAccess');
 const notifyEventMessage = require('../modules/notifyEventMessage');
 const Message = require('../models/messages');
@@ -12,11 +12,8 @@ const PAGE_SIZE = 30;
 const MAX_CONTENT_LENGTH = 2000;
 const SENDER_FIELDS = 'firstname lastname avatar';
 
-router.use(MESSAGES_PATH, async (req, res, next) => {
-  const user = await getUserFromHeaders(req.headers);
-  if (!user) {
-    return res.status(401).json({ result: false, error: 'Connecte-toi au chat.' });
-  }
+router.use(MESSAGES_PATH, requireAuth('Connecte-toi au chat.'), async (req, res, next) => {
+  const user = req.user;
 
   const access = await getEventAccess(req.params.id, user);
   if (access.error) {
