@@ -30,9 +30,13 @@ async function geocodeAddress(address) {
     };
   }
 
+  // Un lieu choisi dans la liste de l'app (OpenStreetMap) arrive sous la forme « nom, adresse »
+  // (« Le Comptoir général, 80 Quai de Jemmapes 75010 Paris ») : on garde le nom du lieu.
+  // Une adresse simple (pas de virgule) prend le libellé propre de l'IGN.
+  const isPlace = address.includes(',');
   return {
     location: {
-      address: match.properties?.label ?? address.trim(),
+      address: isPlace ? address.trim() : (match.properties?.label ?? address.trim()),
       postalCode: match.properties?.postcode,
       city: match.properties?.city,
       type: 'Point',

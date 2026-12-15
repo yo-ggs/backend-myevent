@@ -108,6 +108,20 @@ describe('POST /events', () => {
     expect(await Event.countDocuments()).toBe(0);
   });
 
+  it('lieu « nom, adresse » (bar trouvé dans OpenStreetMap) → nom gardé, coordonnées de l’adresse', async () => {
+    const { auth } = await createLoggedUser();
+    const address = 'Le Comptoir général, 80 Quai de Jemmapes 75010 Paris';
+
+    const res = await request(app)
+      .post('/events')
+      .set(auth)
+      .send({ ...newEventBody, address });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.body.event.location).toMatchObject({ address, coordinates: [2.35, 48.85] });
+    expect(String(global.fetch.mock.calls[0][0])).toContain('data.geopf.fr'); // l'IGN place le point
+  });
+
   it('refuse un event sur place sans adresse (400)', async () => {
     const { auth } = await createLoggedUser();
     const { address, ...sansAdresse } = newEventBody;
