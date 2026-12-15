@@ -7,7 +7,7 @@ jest.mock('@modelcontextprotocol/client', () => ({
 }));
 
 const { Client, StreamableHTTPClientTransport } = require('@modelcontextprotocol/client');
-const { runEventAssistant } = require('../modules/eventAssistant');
+const { runEventAssistant, resetMcpCache } = require('../modules/eventAssistant');
 
 // Le faux serveur MCP
 const mcp = {
@@ -23,6 +23,7 @@ const messages = [{ role: 'user', content: 'Un apéro samedi chez moi' }];
 
 beforeEach(() => {
   jest.resetAllMocks();
+  resetMcpCache(); // chaque test redemande les outils et le prompt
   process.env.MCP_URL = 'http://mcp.test/mcp';
   process.env.OPEN_ROUTER_API_KEY = 'cle-test';
   delete process.env.OPEN_ROUTER_MODEL;
@@ -101,7 +102,20 @@ describe('runEventAssistant', () => {
       type: 'function',
       function: { name: 'search_address', description: 'Adresses', parameters: { type: 'object' } },
     });
-    expect(result).toEqual({ reply: 'Quel nom ?', draft: null, missing: null });
+    expect(result).toEqual({ heard: null, reply: 'Quel nom ?', draft: null, missing: null });
+    // Pas de réflexion avant de répondre : plus rapide
+    expect(body.reasoning).toEqual({ enabled: false });
+  });
+
+  it('garde les outils et le prompt du serveur MCP en mémoire (pas redemandés au message suivant)', async () => {
+    fetch.mockResolvedValue(textAnswer('Quel nom ?'));
+
+    await runEventAssistant({ token: 'token-ai', messages });
+    await runEventAssistant({ token: 'token-ai', messages });
+
+    expect(mcp.connect).toHaveBeenCalledTimes(2); // une connexion par message (token de l'utilisateur)
+    expect(mcp.listTools).toHaveBeenCalledTimes(1);
+    expect(mcp.getPrompt).toHaveBeenCalledTimes(1);
   });
 
   it('utilise le modèle choisi dans OPEN_ROUTER_MODEL', async () => {
@@ -136,7 +150,12 @@ describe('runEventAssistant', () => {
     const result = await runEventAssistant({ token: 'token-ai', messages });
 
     expect(mcp.callTool).toHaveBeenCalledWith({ name: 'update_draft', arguments: draft });
-    expect(result).toEqual({ reply: 'Quel type d’événement ?', draft, missing: ['type', 'date'] });
+    expect(result).toEqual({
+      heard: null,
+      reply: 'Quel type d’événement ?',
+      draft,
+      missing: ['type', 'date'],
+    });
 
     // 2e appel au LLM : sa demande d'outil telle quelle, puis le résultat lié par tool_call_id
     const history = sentBody(1).messages;
@@ -163,6 +182,29 @@ describe('runEventAssistant', () => {
 
     expect(result.draft).toEqual(withoutPlace);
     expect(result.missing).toEqual(['address']);
+  });
+
+  it('appelle les outils même quand OpenRouter répond finish_reason « stop »', async () => {
+    fetch
+      .mockResolvedValueOnce(
+        llmReply({
+          finish_reason: 'stop',
+          message: {
+            role: 'assistant',
+            content: null,
+            tool_calls: [
+              { id: 'c1', function: { name: 'update_draft', arguments: JSON.stringify(draft) } },
+            ],
+          },
+        }),
+      )
+      .mockResolvedValueOnce(textAnswer('Quel jour ?'));
+    mcp.callTool.mockResolvedValue(draftResult(draft, ['date']));
+
+    const result = await runEventAssistant({ token: 'token-ai', messages });
+
+    expect(mcp.callTool).toHaveBeenCalled();
+    expect(result).toMatchObject({ reply: 'Quel jour ?', draft });
   });
 
   it('accepte des arguments déjà en objet', async () => {
@@ -234,6 +276,67 @@ describe('runEventAssistant', () => {
 
     expect(fetch).toHaveBeenCalledTimes(6);
     expect(result.reply).toContain('redire');
+  });
+
+  // ---------- Message à la voix (audio) ----------
+
+  const audio = { name: 'voix.m4a', mimetype: 'audio/mp4', data: Buffer.from('faux audio') };
+  // fetch : la transcription (/audio/transcriptions) renvoie heard, le LLM renvoie answer
+  const mockVoice = (heard, answer) =>
+    fetch.mockImplementation(async (url) =>
+      url.endsWith('/audio/transcriptions')
+        ? { ok: true, json: async () => ({ text: heard }) }
+        : answer,
+    );
+
+  it('audio → transcrit, ajouté à la conversation, et renvoyé dans heard', async () => {
+    mockVoice(' Un apéro samedi ', textAnswer('Quel nom ?'));
+    const before = [
+      { role: 'user', content: 'Bonjour' },
+      { role: 'assistant', content: 'Décris ton event' },
+    ];
+
+    const result = await runEventAssistant({ token: 'token-ai', messages: before, audio });
+
+    expect(result).toEqual({
+      heard: 'Un apéro samedi',
+      reply: 'Quel nom ?',
+      draft: null,
+      missing: null,
+    });
+    const llmCall = fetch.mock.calls.find(([url]) => url.endsWith('/chat/completions'));
+    expect(JSON.parse(llmCall[1].body).messages.slice(1)).toEqual([
+      ...before,
+      { role: 'user', content: 'Un apéro samedi' },
+    ]);
+    expect(mcp.close).toHaveBeenCalled();
+  });
+
+  it('audio sans paroles → heard vide, le LLM n’est pas appelé, la connexion MCP est fermée', async () => {
+    mockVoice('  ', textAnswer('jamais'));
+
+    const result = await runEventAssistant({ token: 'token-ai', messages: [], audio });
+
+    expect(result).toEqual({ heard: '', reply: null, draft: null, missing: null });
+    expect(fetch).toHaveBeenCalledTimes(1); // la transcription seulement
+    await new Promise((resolve) => setImmediate(resolve)); // fermeture en arrière-plan
+    expect(mcp.close).toHaveBeenCalled();
+  });
+
+  it('transcription en panne → son erreur, et la connexion MCP est fermée', async () => {
+    fetch.mockResolvedValue({
+      ok: false,
+      status: 402,
+      json: async () => ({ error: { message: 'x' } }),
+    });
+
+    await expect(
+      runEventAssistant({ token: 'token-ai', messages: [], audio }),
+    ).rejects.toMatchObject({
+      reason: 'llmCredit',
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(mcp.close).toHaveBeenCalled();
   });
 
   // ---------- Erreurs : chaque panne a sa cause (reason), pour un message clair dans l'app ----------

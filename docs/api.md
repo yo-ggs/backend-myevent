@@ -53,8 +53,7 @@ URL de base en local : `http://localhost:3000`
 | DELETE | `/events/:eventId/coorganisers/:userId` | Retirer un coorganisateur, se retirer soi-même ou annuler une demande | Oui | ✅ |
 | PUT | `/events/:eventId/coorganiser-request` | Répondre à une demande de coorganisation : `both`, `guest` ou `decline` | Oui | ✅ |
 | POST | `/publications` | Publier dans un event | Oui | 🔴 à coder (test prêt) |
-| POST | `/ai/event-assistant` | Assistant vocal de création d'event (OpenRouter + serveur MCP) : sa réponse et les champs à remplir | Oui | ✅ |
-| POST | `/ai/transcribe` | Transformer un enregistrement vocal en texte (OpenRouter) | Oui | ✅ |
+| POST | `/ai/event-assistant` | Assistant vocal de création d'event (OpenRouter + serveur MCP), en texte ou à la voix : sa réponse et les champs à remplir | Oui | ✅ |
 | POST | `/api/upload` | Envoyer une image ou une vidéo sur Cloudinary | Non | ✅ |
 
 > Les routes 🔴 sont développées en **TDD** : leur test existe déjà dans `tests/` et décrit le contrat ci-dessous. La route est terminée quand son test passe au vert (`yarn test <nom>`).
@@ -707,9 +706,22 @@ Le front garde la conversation (texte seulement) et la renvoie **en entier** à 
 
 **Protégée** : oui (`Authorization: Bearer <token>`)
 
-**Variables d'environnement** : `OPEN_ROUTER_API_KEY`, `MCP_URL` (ex. `http://localhost:3001/mcp`), `OPEN_ROUTER_MODEL` (facultatif, `anthropic/claude-haiku-5.5` par défaut).
+**Variables d'environnement** :
+- `OPEN_ROUTER_API_KEY` ;
+- `MCP_URL` (ex. `http://localhost:3001/mcp`) ;
+- `OPEN_ROUTER_MODEL` (facultatif, `anthropic/claude-haiku-5.5` par défaut) ;
+- `OPEN_ROUTER_TRANSCRIBE_MODEL` (facultatif, `openai/whisper-large-v3-turbo` par défaut : testé sur du français, exact, environ 1,4 s et 0,00003 $ par phrase).
 
-**Body** (JSON)
+**Vitesse** :
+- à la voix, la transcription et la connexion au serveur MCP partent en même temps ;
+- les outils et le prompt du serveur MCP sont gardés 10 minutes en mémoire ;
+- le LLM répond sans phase de réflexion (`reasoning: { enabled: false }`).
+
+Une réponse prend environ 2 à 3,5 s (mesuré le 15/12/2026).
+
+Deux façons d'envoyer le nouveau message de l'utilisateur :
+
+**1. En texte : body JSON**
 
 | Champ      | Type   | Obligatoire | Description                                                                                         |
 | ---------- | ------ | ----------- | --------------------------------------------------------------------------------------------------- |
@@ -725,11 +737,22 @@ Le premier et le dernier message sont ceux de l'utilisateur.
 }
 ```
 
+**2. À la voix : body `multipart/form-data`** (c'est ce qu'utilise l'app)
+
+| Champ      | Type          | Obligatoire | Description                                                                                  |
+| ---------- | ------------- | ----------- | -------------------------------------------------------------------------------------------- |
+| `audio`    | Fichier audio | oui         | Le nouveau message, enregistré (`.m4a` de l'app, ou mp3, wav…), un seul fichier, 10 Mo max |
+| `messages` | Texte JSON    | non         | La conversation **d'avant** (vide, ou finit par l'assistant), mêmes règles qu'en JSON       |
+| `form`     | Texte JSON    | non         | Le formulaire actuel                                                                         |
+
+Le backend transcrit l'audio en français et l'ajoute à la conversation comme message de l'utilisateur. La réponse contient alors aussi `heard`, le texte entendu. Si rien n'a été entendu, `heard` vaut `""`, `reply` vaut `null` et l'IA n'est pas appelée : l'app demande de réessayer.
+
 **Réponse 200**
 
 ```json
 {
   "result": true,
+  "heard": null,
   "reply": "C'est noté. Quel nom veux-tu donner à l'événement ?",
   "draft": {
     "type": "apero",
@@ -742,6 +765,7 @@ Le premier et le dernier message sont ceux de l'utilisateur.
 }
 ```
 
+- `heard` : le texte entendu dans `audio` (`null` pour un message en texte).
 - `draft` : le brouillon **complet** du dernier `update_draft` (le LLM y met tous les champs connus) : un champ absent a été retiré. `null` si l'IA n'a rien enregistré pendant ce message.
 - `missing` : les champs obligatoires qui manquent encore (`title`, `type`, `date`, `format`, `visibility`, `address` pour un lieu, `onlineUrl` pour un lien). `null` si l'IA n'a rien enregistré.
 - `address` = adresse exacte choisie parmi les propositions (event sur la carte), `place` = lieu libre (« Chez moi », pas sur la carte).
@@ -751,6 +775,7 @@ Le premier et le dernier message sont ceux de l'utilisateur.
 | Code    | Cas                                                                                                            |
 | ------- | -------------------------------------------------------------------------------------------------------------- |
 | 400     | `messages` absent ou invalide (rôle, texte vide, trop long, trop de messages, ne finit pas par l'utilisateur) |
+| 400     | À la voix : pas de l'audio, plusieurs fichiers, plus de 10 Mo, `messages` illisible ou qui finit par l'utilisateur |
 | 401     | Non connecté                                                                                                   |
 | 4xx/5xx | Panne de l'assistant : voir le tableau ci-dessous                                                              |
 
@@ -765,30 +790,6 @@ En cas de panne, la réponse contient aussi `reason`, la cause, pour savoir d'o�
 | `llm`       | 502  | OpenRouter injoignable ou en erreur                                              |
 | `config`    | 500  | `OPEN_ROUTER_API_KEY` ou `MCP_URL` absent du `.env`                              |
 | `unknown`   | 502  | Autre panne                                                                      |
-
-### POST /ai/transcribe
-
-Transforme un enregistrement vocal en texte (français), avec OpenRouter. La clé reste dans le backend : l'app envoie l'audio ici, jamais directement à OpenRouter.
-
-**Protégée** : oui (`Authorization: Bearer <token>`)
-
-**Variable d'environnement** : `OPEN_ROUTER_TRANSCRIBE_MODEL` (facultatif, `openai/whisper-large-v3-turbo` par défaut : testé sur du français, exact, environ 1,4 s et 0,00003 $ par phrase).
-
-**Body** (`multipart/form-data`)
-
-| Champ   | Type          | Obligatoire | Description                                                         |
-| ------- | ------------- | ----------- | ------------------------------------------------------------------- |
-| `audio` | Fichier audio | oui         | Un seul enregistrement (`.m4a` de l'app, ou mp3, wav…), 10 Mo max   |
-
-**Réponse 200**
-
-```json
-{ "result": true, "text": "Un apéro samedi 19 décembre à 19 h chez moi" }
-```
-
-`text` peut être vide si rien n'a été entendu.
-
-**Erreurs** : 400 (pas de fichier, plusieurs fichiers, pas de l'audio, trop lourd), 401 (non connecté), et les pannes `llm*` / `config` du tableau ci-dessus.
 
 ---
 

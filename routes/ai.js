@@ -2,7 +2,6 @@ const express = require('express');
 
 const getUserFromHeaders = require('../modules/auth');
 const { runEventAssistant } = require('../modules/eventAssistant');
-const { transcribe } = require('../modules/openRouter');
 
 const router = express.Router();
 
@@ -65,9 +64,34 @@ function isValidConversation(messages) {
   );
 }
 
+// Vrai si audio est un seul enregistrement vocal de 10 Mo au plus
+function isValidAudio(audio) {
+  return (
+    !!audio &&
+    !Array.isArray(audio) &&
+    (audio.mimetype.startsWith('audio/') || AUDIO_EXTENSIONS.test(audio.name)) &&
+    audio.size <= MAX_AUDIO_SIZE
+  );
+}
+
+// Lit un champ JSON envoyé en texte dans un formulaire multipart (null s'il est illisible)
+function parseJson(text, fallback) {
+  if (text === undefined) return fallback;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
 // POST /ai/event-assistant : un message de l'utilisateur → la réponse de l'assistant.
 // Le front garde la conversation (texte seulement) et la renvoie en entier à chaque message,
 // avec form : le formulaire de création tel qu'il est (l'IA sait ce qui est déjà rempli).
+// Deux façons d'envoyer le nouveau message :
+// - en texte : JSON { messages, form }, messages finit par le message de l'utilisateur ;
+// - à la voix : multipart avec audio (l'enregistrement), messages et form (en texte JSON).
+//   messages est alors la conversation d'avant ; le backend transcrit l'audio et l'ajoute.
+//   Un seul envoi au lieu de deux : la transcription et la connexion au serveur MCP vont en même temps.
 router.post('/event-assistant', async (req, res) => {
   const user = await getUserFromHeaders(req.headers);
 
@@ -78,9 +102,23 @@ router.post('/event-assistant', async (req, res) => {
     });
   }
 
-  const { messages, form } = req.body ?? {};
+  const audio = req.files?.audio;
+  const messages = audio ? parseJson(req.body?.messages, []) : req.body?.messages;
+  const form = audio ? parseJson(req.body?.form, {}) : req.body?.form;
 
-  if (!isValidConversation(messages)) {
+  if (audio !== undefined && !isValidAudio(audio)) {
+    return res.status(400).json({
+      result: false,
+      error: 'Envoie un seul enregistrement audio (10 Mo maximum).',
+    });
+  }
+
+  // À la voix, la conversation d'avant est vide ou finit par l'assistant :
+  // le message de l'utilisateur y sera ajouté après la transcription
+  const before = Array.isArray(messages) && messages.at(-1)?.role !== 'user';
+  const voiceConversation = before ? [...messages, { role: 'user', content: 'audio' }] : null;
+  const conversation = audio ? voiceConversation : messages;
+  if (!isValidConversation(conversation)) {
     return res.status(400).json({
       result: false,
       error: `Conversation invalide (${MAX_MESSAGES} messages et ${MAX_LENGTH} caractères par message au maximum).`,
@@ -89,45 +127,13 @@ router.post('/event-assistant', async (req, res) => {
 
   try {
     // Le token de l'utilisateur part au serveur MCP, qui le renvoie au backend pour chaque action
-    const { reply, draft, missing } = await runEventAssistant({
+    const { heard, reply, draft, missing } = await runEventAssistant({
       token: user.token,
       messages,
       form,
+      audio,
     });
-    return res.json({ result: true, reply, draft, missing });
-  } catch (error) {
-    return sendAssistantError(res, error);
-  }
-});
-
-// POST /ai/transcribe : un enregistrement vocal (champ audio, multipart) → le texte dit.
-// La clé OpenRouter reste ici, jamais dans l'app.
-router.post('/transcribe', async (req, res) => {
-  const user = await getUserFromHeaders(req.headers);
-
-  if (!user) {
-    return res.status(401).json({
-      result: false,
-      error: 'Tu dois être connecté pour utiliser l’assistant.',
-    });
-  }
-
-  const audio = req.files?.audio;
-  const isAudio =
-    audio &&
-    !Array.isArray(audio) &&
-    (audio.mimetype.startsWith('audio/') || AUDIO_EXTENSIONS.test(audio.name));
-
-  if (!isAudio || audio.size > MAX_AUDIO_SIZE) {
-    return res.status(400).json({
-      result: false,
-      error: 'Envoie un seul enregistrement audio (10 Mo maximum).',
-    });
-  }
-
-  try {
-    const text = await transcribe(audio);
-    return res.json({ result: true, text });
+    return res.json({ result: true, heard, reply, draft, missing });
   } catch (error) {
     return sendAssistantError(res, error);
   }

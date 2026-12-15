@@ -1,8 +1,7 @@
-// Assistant vocal : POST /ai/event-assistant et POST /ai/transcribe
+// Assistant vocal : POST /ai/event-assistant (en texte JSON, ou à la voix en multipart)
 // Les routes vérifient l'utilisateur et ce qu'il envoie, puis appellent les modules.
 // Ces modules (OpenRouter + serveur MCP) sont remplacés par des faux : ils ont leurs propres tests.
 jest.mock('../modules/eventAssistant');
-jest.mock('../modules/openRouter');
 
 const request = require('supertest');
 const {
@@ -15,7 +14,6 @@ const {
 assertTestDatabase();
 const app = require('../app');
 const { runEventAssistant } = require('../modules/eventAssistant');
-const { transcribe } = require('../modules/openRouter');
 
 beforeEach(async () => {
   await clearDatabase();
@@ -126,49 +124,87 @@ describe('POST /ai/event-assistant', () => {
   });
 });
 
-describe('POST /ai/transcribe', () => {
-  const send = (auth, file) => {
-    const req = request(app).post('/ai/transcribe').set(auth);
+describe('POST /ai/event-assistant à la voix (multipart)', () => {
+  const recording = { buffer: Buffer.from('faux audio'), options: 'voix.m4a' };
+  const before = [
+    { role: 'user', content: 'Un apéro' },
+    { role: 'assistant', content: 'Quel jour ?' },
+  ];
+  const speak = (auth, file, fields = {}) => {
+    const req = request(app).post('/ai/event-assistant').set(auth);
+    for (const [name, value] of Object.entries(fields)) req.field(name, value);
     return file ? req.attach('audio', file.buffer, file.options) : req;
   };
-  const recording = { buffer: Buffer.from('faux audio'), options: 'voix.m4a' };
 
-  it('renvoie le texte dit, avec l’enregistrement reçu', async () => {
+  it('passe l’enregistrement, la conversation d’avant et le formulaire, et renvoie ce qui a été entendu', async () => {
     const { auth } = await createLoggedUser('token-ai');
-    transcribe.mockResolvedValue('Un apéro samedi chez moi');
+    runEventAssistant.mockResolvedValue({
+      heard: 'Samedi à 20h',
+      reply: 'Public ou privé ?',
+      draft: null,
+      missing: ['visibility'],
+    });
 
-    const res = await send(auth, recording);
+    const res = await speak(auth, recording, {
+      messages: JSON.stringify(before),
+      form: JSON.stringify({ title: 'Apéro' }),
+    });
 
     expect(res.statusCode).toBe(200);
-    expect(res.body).toEqual({ result: true, text: 'Un apéro samedi chez moi' });
-    expect(transcribe.mock.calls[0][0].name).toBe('voix.m4a');
+    expect(res.body).toEqual({
+      result: true,
+      heard: 'Samedi à 20h',
+      reply: 'Public ou privé ?',
+      draft: null,
+      missing: ['visibility'],
+    });
+    const call = runEventAssistant.mock.calls[0][0];
+    expect(call).toMatchObject({ token: 'token-ai', messages: before, form: { title: 'Apéro' } });
+    expect(call.audio.name).toBe('voix.m4a');
+  });
+
+  it('premier message : la conversation d’avant peut être vide', async () => {
+    const { auth } = await createLoggedUser('token-ai');
+    runEventAssistant.mockResolvedValue({ heard: 'Un apéro', reply: 'Quel jour ?' });
+
+    const res = await speak(auth, recording, { messages: '[]' });
+
+    expect(res.statusCode).toBe(200);
+    expect(runEventAssistant.mock.calls[0][0]).toMatchObject({ messages: [], form: {} });
   });
 
   it('refuse un utilisateur non connecté (401)', async () => {
-    const res = await send({}, recording);
+    const res = await speak({}, recording);
 
     expect(res.statusCode).toBe(401);
-    expect(transcribe).not.toHaveBeenCalled();
+    expect(runEventAssistant).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['sans fichier', null],
-    ['un fichier qui n’est pas de l’audio', { buffer: Buffer.from('x'), options: 'photo.jpg' }],
-  ])('refuse une requête %s (400)', async (_, file) => {
+    ['un fichier qui n’est pas de l’audio', { buffer: Buffer.from('x'), options: 'photo.jpg' }, {}],
+    ['une conversation illisible', null, { messages: 'pas du json' }],
+    [
+      'une conversation qui finit par l’utilisateur',
+      null,
+      { messages: JSON.stringify([before[0]]) },
+    ],
+  ])('refuse %s (400)', async (_, file, fields) => {
     const { auth } = await createLoggedUser('token-ai');
 
-    const res = await send(auth, file);
+    const res = await speak(auth, file ?? recording, fields);
 
     expect(res.statusCode).toBe(400);
-    expect(transcribe).not.toHaveBeenCalled();
+    expect(runEventAssistant).not.toHaveBeenCalled();
   });
 
-  it('panne d’OpenRouter → le message clair de la cause', async () => {
+  it('panne d’OpenRouter pendant la transcription → le message clair de la cause', async () => {
     const { auth } = await createLoggedUser('token-ai');
-    transcribe.mockRejectedValue(Object.assign(new Error('HTTP 402'), { reason: 'llmCredit' }));
+    runEventAssistant.mockRejectedValue(
+      Object.assign(new Error('HTTP 402'), { reason: 'llmCredit' }),
+    );
     jest.spyOn(console, 'error').mockImplementation(() => {});
 
-    const res = await send(auth, recording);
+    const res = await speak(auth, recording, { messages: '[]' });
 
     expect(res.statusCode).toBe(502);
     expect(res.body).toMatchObject({ result: false, reason: 'llmCredit' });

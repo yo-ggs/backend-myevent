@@ -5,8 +5,11 @@
 // 3. il boucle : le LLM demande un outil → on l'appelle sur le serveur MCP → on lui rend le résultat.
 // À chaque update_draft réussi, les champs valides partent au front, qui remplit son formulaire.
 // Changer de modèle : la variable OPEN_ROUTER_MODEL. Le serveur MCP ne change pas.
+// Vitesse : la transcription de la voix et la connexion au serveur MCP partent en même temps,
+// les outils et le prompt du serveur sont gardés 10 minutes, et le LLM ne « réfléchit » pas
+// avant de répondre (reasoning désactivé : 2 à 3 fois plus rapide pour remplir un formulaire).
 const { Client, StreamableHTTPClientTransport } = require('@modelcontextprotocol/client');
-const { assistantError, callOpenRouter } = require('./openRouter');
+const { assistantError, callOpenRouter, transcribe } = require('./openRouter');
 
 const DEFAULT_MODEL = 'anthropic/claude-haiku-5.5';
 
@@ -39,10 +42,14 @@ const APP_RULES = [
   '',
   "Dès que l'utilisateur donne une info, appelle update_draft avec TOUS les champs connus,",
   "y compris ceux déjà remplis dans le formulaire : l'app remplit son formulaire avec les champs valides.",
+  'Pour type : anniv, mariage, apero, concert, ou sinon un type court et parlant',
+  '(ex. « Soirée indienne », « Baptême »), jamais « autre ».',
   "S'il ne donne pas de nom, invente un titre court et accrocheur qui correspond à l'événement",
   '(32 caractères maximum, ex. « Apéro de Noël chez Léa ») et mets-le dans title sans le demander.',
-  'Pour un lieu, utilise search_address : si une adresse correspond clairement, mets-la dans address',
-  "sans demander. Ne demande à choisir que si c'est ambigu, en citant 2 ou 3 adresses courtes.",
+  'Pour un lieu, utilise search_address. Ici, ne montre pas toute la liste et ne propose pas de lieu',
+  "libre quand l'utilisateur a donné une adresse : si une adresse trouvée a le même numéro, la même rue",
+  'et la même ville que ce qu’il a dit, mets-la directement dans address, sans demander.',
+  'Ne demande à choisir que si la ville manque ou ne correspond à aucune adresse, en citant 2 adresses courtes.',
   'Un lieu sans adresse exacte (« chez moi », « chez Tati ») va directement dans place, puis demande :',
   '« Tu veux mettre une vraie adresse pour qu’il apparaisse sur la carte ? ».',
   "S'il donne une adresse, cherche-la avec search_address et mets-la dans address (sans place).",
@@ -122,6 +129,8 @@ async function askLlm(messages, tools) {
     messages,
     tools,
     tool_choice: 'auto', // le modèle décide s'il appelle un outil ou s'il répond
+    // Pas de réflexion avant de répondre : remplir un formulaire n'en a pas besoin, et c'est plus rapide
+    reasoning: { enabled: false },
   });
   if (!data.choices?.length) {
     throw assistantError('llm', `Réponse sans choix : ${JSON.stringify(data).slice(0, 200)}`);
@@ -135,30 +144,69 @@ function toolArguments(call) {
   return typeof args === 'string' ? JSON.parse(args || '{}') : args;
 }
 
-// Connexion au serveur MCP, puis ses outils et son prompt.
+// Les outils et le prompt du serveur MCP changent rarement : on les garde 10 minutes
+// (le prompt contient la date du jour) au lieu de les redemander à chaque message
+const CACHE_MS = 10 * 60 * 1000;
+let mcpCache = null; // { tools, prompt, until }
+
+// Pour les tests : repartir sans rien en mémoire
+function resetMcpCache() {
+  mcpCache = null;
+}
+
+// Connexion au serveur MCP, puis ses outils et son prompt (en mémoire si possible).
 // Toute panne ici (adresse fausse, serveur éteint ou en veille) devient une erreur « mcp ».
 async function openMcp(token) {
   let mcp;
   try {
     mcp = await connectMcp(token);
-    const { tools } = await mcp.listTools();
-    const prompt = await mcp.getPrompt({ name: 'creer-evenement', arguments: {} });
-    return { mcp, tools, prompt };
+    if (!mcpCache || Date.now() > mcpCache.until) {
+      const { tools } = await mcp.listTools();
+      const prompt = await mcp.getPrompt({ name: 'creer-evenement', arguments: {} });
+      mcpCache = { tools, prompt, until: Date.now() + CACHE_MS };
+    }
+    return { mcp, tools: mcpCache.tools, prompt: mcpCache.prompt };
   } catch (error) {
     await mcp?.close().catch(() => {});
     throw assistantError('mcp', `Serveur MCP (${process.env.MCP_URL}) : ${error.message}`);
   }
 }
 
+// Ferme une connexion MCP qui ne servira pas (ou qui a échoué : rien à fermer)
+function closeLater(mcpPromise) {
+  mcpPromise.then(({ mcp }) => mcp.close()).catch(() => {});
+}
+
 // messages : la conversation en texte, [{ role: 'user' | 'assistant', content: '...' }]
 // form : le formulaire tel qu'il est dans l'app (champs déjà remplis, à la main ou par l'IA)
-// Renvoie { reply, draft, missing } : draft = le brouillon complet du formulaire (ou null),
-// missing = les champs obligatoires qui manquent encore (ou null si update_draft n'a pas été appelé)
-async function runEventAssistant({ token, messages, form }) {
+// audio (facultatif) : le nouveau message de l'utilisateur, en enregistrement vocal (transcrit ici)
+// Renvoie { heard, reply, draft, missing } : heard = le texte entendu (ou null sans audio),
+// draft = le brouillon complet du formulaire (ou null), missing = les champs obligatoires qui
+// manquent encore (ou null si update_draft n'a pas été appelé).
+// Rien entendu dans l'audio : heard vaut '' et l'IA n'est pas appelée (reply null).
+async function runEventAssistant({ token, messages, form, audio }) {
   if (!process.env.OPEN_ROUTER_API_KEY || !process.env.MCP_URL) {
     throw assistantError('config', 'OPEN_ROUTER_API_KEY ou MCP_URL manquant dans le .env');
   }
-  const { mcp, tools, prompt } = await openMcp(token);
+
+  // Connexion au serveur MCP pendant la transcription (les deux en même temps)
+  const mcpPromise = openMcp(token);
+  mcpPromise.catch(() => {}); // une panne MCP est lue plus bas (await), pas ici
+  let heard = null;
+  if (audio) {
+    try {
+      heard = await transcribe(audio);
+    } catch (error) {
+      closeLater(mcpPromise);
+      throw error;
+    }
+    if (!heard) {
+      closeLater(mcpPromise);
+      return { heard, reply: null, draft: null, missing: null };
+    }
+    messages = [...messages, { role: 'user', content: heard.slice(0, 2000) }];
+  }
+  const { mcp, tools, prompt } = await mcpPromise;
 
   try {
     // 1. Les outils du serveur MCP, sauf ceux cachés dans l'app
@@ -181,14 +229,15 @@ async function runEventAssistant({ token, messages, form }) {
     let missing = null;
 
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
-      const { message, finish_reason } = await askLlm(history, llmTools);
+      const { message } = await askLlm(history, llmTools);
       // La réponse du LLM est ajoutée telle quelle (avec ses demandes d'outils)
       history.push(message);
 
       // Plus d'outil demandé : la réponse est le texte du LLM
-      if (finish_reason !== 'tool_calls' || !message.tool_calls?.length) {
+      // (on regarde tool_calls, pas finish_reason : OpenRouter met parfois « stop » avec des outils)
+      if (!message.tool_calls?.length) {
         const reply = withoutMarkdown(messageText(message.content));
-        return { reply: reply || LOST_REPLY, draft, missing };
+        return { heard, reply: reply || LOST_REPLY, draft, missing };
       }
 
       // Le LLM demande un ou plusieurs outils : on les appelle sur le serveur MCP,
@@ -220,10 +269,10 @@ async function runEventAssistant({ token, messages, form }) {
     }
 
     // Trop d'allers-retours : on s'arrête proprement plutôt que de boucler
-    return { reply: LOST_REPLY, draft, missing };
+    return { heard, reply: LOST_REPLY, draft, missing };
   } finally {
     await mcp.close();
   }
 }
 
-module.exports = { runEventAssistant, HIDDEN_TOOLS };
+module.exports = { runEventAssistant, resetMcpCache, HIDDEN_TOOLS };
