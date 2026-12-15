@@ -15,7 +15,7 @@ const MAX_LENGTH = 2000;
 const ERRORS = {
   config: {
     status: 500,
-    error: 'Assistant mal configuré : OPEN_ROUTER_API_KEY ou MCP_URL manquant.',
+    error: 'Organisateur IA mal configuré : OPEN_ROUTER_API_KEY ou MCP_URL manquant.',
   },
   mcp: {
     status: 502,
@@ -35,7 +35,7 @@ const ERRORS = {
 };
 const UNKNOWN_ERROR = {
   status: 502,
-  error: 'L’assistant est indisponible pour le moment. Réessaie, ou remplis le formulaire.',
+  error: 'L’organisateur IA est indisponible pour le moment. Réessaie, ou remplis le formulaire.',
 };
 
 // Répond avec le message de la panne, et garde le détail technique dans les logs (Render → Logs)
@@ -103,7 +103,7 @@ router.post('/event-assistant', async (req, res) => {
   if (!user) {
     return res.status(401).json({
       result: false,
-      error: 'Tu dois être connecté pour utiliser l’assistant.',
+      error: 'Tu dois être connecté pour utiliser l’organisateur IA.',
     });
   }
 
@@ -157,7 +157,7 @@ router.post('/cover-image', async (req, res) => {
   if (!user) {
     return res.status(401).json({
       result: false,
-      error: 'Tu dois être connecté pour utiliser l’assistant.',
+      error: 'Tu dois être connecté pour utiliser l’organisateur IA.',
     });
   }
 

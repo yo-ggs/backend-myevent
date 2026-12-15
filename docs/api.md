@@ -697,7 +697,7 @@ Publie un post, un sondage ou un compte à rebours dans un event. L'`author` est
 
 ---
 
-## Assistant IA
+## Organisateur IA (assistant de création)
 
 ### POST /ai/event-assistant
 
