@@ -768,7 +768,10 @@ Le backend transcrit l'audio en français et l'ajoute à la conversation comme m
 - `heard` : le texte entendu dans `audio` (`null` pour un message en texte).
 - `draft` : le brouillon **complet** du dernier `update_draft` (le LLM y met tous les champs connus) : un champ absent a été retiré. `null` si l'IA n'a rien enregistré pendant ce message.
 - `missing` : les champs obligatoires qui manquent encore (`title`, `type`, `date`, `format`, `visibility`, `address` pour un lieu, `onlineUrl` pour un lien). `null` si l'IA n'a rien enregistré.
-- `address` = adresse exacte choisie parmi les propositions (event sur la carte), `place` = lieu libre (« Chez moi », pas sur la carte).
+- **Le lieu.** L'IA met ce que l'utilisateur a dit dans `place`. Avant d'envoyer `update_draft` au serveur MCP, le backend le cherche sur le service de l'IGN (`modules/findAddress.js`, 5 résultats comme la liste de l'app) :
+  - **Sans doute possible**, il devient `address` (event sur la carte). C'est le cas d'une ville du même nom (« à Lyon » → `"Lyon"`, « Saint-Malo » plutôt que la rue « Saint Malo » de Ploërmel), ou d'un 1er résultat avec un score d'au moins 0,9 et 0,2 de plus que le 2e (« 10 rue de la paix Paris »).
+  - **Sinon** (« Le Perchoir Paris », « Chez moi », une adresse sans ville), il reste dans `place` et `reply` vaut toujours « Choisis ton adresse dans la liste ? ». L'app ouvre alors la liste de toutes les adresses trouvées, plus « Utiliser « … » » pour garder le texte comme lieu libre (pas sur la carte). Le choix est renvoyé à l'IA en texte (« J'ai choisi l'adresse … » ou « Je garde … comme lieu »).
+  - Un lieu déjà rempli dans `form` (même texte) n'est pas recherché à nouveau. L'outil `search_address` n'est pas donné au LLM dans l'app.
 
 **Erreurs**
 

@@ -5,9 +5,12 @@ jest.mock('@modelcontextprotocol/client', () => ({
   Client: jest.fn(),
   StreamableHTTPClientTransport: jest.fn(),
 }));
+// La recherche d'adresse (IGN) : testée à part dans findAddress.module.test.js
+jest.mock('../modules/findAddress', () => ({ findAddress: jest.fn() }));
 
 const { Client, StreamableHTTPClientTransport } = require('@modelcontextprotocol/client');
 const { runEventAssistant, resetMcpCache } = require('../modules/eventAssistant');
+const { findAddress } = require('../modules/findAddress');
 
 // Le faux serveur MCP
 const mcp = {
@@ -34,11 +37,16 @@ beforeEach(() => {
       {
         name: 'search_address',
         description: 'Adresses',
-        inputSchema: { $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object' },
+        inputSchema: { type: 'object' },
       },
       { name: 'preview_event', description: 'Récap', inputSchema: { type: 'object' } },
       { name: 'create_event', description: 'Crée', inputSchema: { type: 'object' } },
-      { name: 'update_draft', description: 'Brouillon', inputSchema: { type: 'object' } },
+      {
+        name: 'update_draft',
+        description: 'Brouillon',
+        // $schema est retiré avant d'envoyer l'outil au LLM
+        inputSchema: { $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object' },
+      },
     ],
   });
   mcp.getPrompt.mockResolvedValue({
@@ -95,13 +103,21 @@ describe('runEventAssistant', () => {
     expect(body.messages[0].role).toBe('system');
     expect(body.messages[0].content).toContain('PROMPT DU SERVEUR MCP');
     expect(body.messages[0].content).toContain('appelle update_draft');
+    // Le lieu : une ville seule suffit, sinon l'app montre la liste de toutes les adresses
+    expect(body.messages[0].content).toContain('Ne mets jamais address toi-même');
+    expect(body.messages[0].content).toContain('« Choisis ton adresse dans la liste ? »');
     expect(body.messages.slice(1)).toEqual(messages);
-    expect(body.tools.map((t) => t.function.name)).toEqual(['search_address', 'update_draft']);
-    // $schema retiré
-    expect(body.tools[0]).toEqual({
-      type: 'function',
-      function: { name: 'search_address', description: 'Adresses', parameters: { type: 'object' } },
-    });
+    // search_address non plus : le backend cherche l'adresse lui-même
+    expect(body.tools).toEqual([
+      {
+        type: 'function',
+        function: {
+          name: 'update_draft',
+          description: 'Brouillon',
+          parameters: { type: 'object' },
+        },
+      },
+    ]);
     expect(result).toEqual({ heard: null, reply: 'Quel nom ?', draft: null, missing: null });
     // Pas de réflexion avant de répondre : plus rapide
     expect(body.reasoning).toEqual({ enabled: false });
@@ -147,7 +163,12 @@ describe('runEventAssistant', () => {
       .mockResolvedValueOnce(textAnswer('Quel type d’événement ?'));
     mcp.callTool.mockResolvedValue(draftResult(draft, ['type', 'date']));
 
-    const result = await runEventAssistant({ token: 'token-ai', messages });
+    // « Chez moi » déjà choisi dans le formulaire : pas de liste à montrer
+    const result = await runEventAssistant({
+      token: 'token-ai',
+      messages,
+      form: { place: 'Chez moi' },
+    });
 
     expect(mcp.callTool).toHaveBeenCalledWith({ name: 'update_draft', arguments: draft });
     expect(result).toEqual({
@@ -166,6 +187,58 @@ describe('runEventAssistant', () => {
       name: 'update_draft',
       content: 'Brouillon mis à jour',
     });
+  });
+
+  it('lieu à choisir → la réponse demande toujours de choisir dans la liste', async () => {
+    fetch
+      .mockResolvedValueOnce(toolCall('update_draft', draft))
+      .mockResolvedValueOnce(textAnswer('C’est prêt !'));
+    mcp.callTool.mockResolvedValue(draftResult(draft));
+
+    const result = await runEventAssistant({ token: 'token-ai', messages });
+
+    // Le LLM a oublié : le backend impose la question, et le dit au LLM dans le résultat de l'outil
+    expect(result.reply).toBe('Choisis ton adresse dans la liste ?');
+    expect(sentBody(1).messages[3].content).toBe(
+      'Brouillon mis à jour\nLieu à choisir dans la liste de l’app : ' +
+        'réponds « Choisis ton adresse dans la liste ? ».',
+    );
+  });
+
+  it('lieu trouvé sans doute (« Lyon ») → mis dans address à la place de place', async () => {
+    const said = { title: 'Apéro', format: 'inPerson', place: 'Lyon' };
+    const found = { title: 'Apéro', format: 'inPerson', address: 'Lyon' };
+    findAddress.mockResolvedValue('Lyon');
+    fetch
+      .mockResolvedValueOnce(toolCall('update_draft', said))
+      .mockResolvedValueOnce(textAnswer('Quel jour ?'));
+    mcp.callTool.mockResolvedValue(draftResult(found, ['date']));
+
+    const result = await runEventAssistant({ token: 'token-ai', messages });
+
+    expect(findAddress).toHaveBeenCalledWith('Lyon');
+    expect(mcp.callTool).toHaveBeenCalledWith({ name: 'update_draft', arguments: found });
+    expect(result.draft).toEqual(found);
+    expect(sentBody(1).messages[3].content).toBe(
+      'Brouillon mis à jour\nLieu trouvé et rempli : le lieu est choisi, n’en parle pas.',
+    );
+  });
+
+  it('lieu déjà choisi dans le formulaire, adresse donnée ou en ligne → pas de recherche', async () => {
+    const calls = [
+      { args: draft, form: { place: 'Chez moi' } }, // « Je garde Chez moi » : déjà choisi
+      { args: { format: 'inPerson', address: 'Lyon' }, form: {} },
+      { args: { format: 'virtual', place: 'Zoom' }, form: {} },
+    ];
+    for (const { args, form } of calls) {
+      fetch
+        .mockResolvedValueOnce(toolCall('update_draft', args))
+        .mockResolvedValueOnce(textAnswer('C’est prêt !'));
+      mcp.callTool.mockResolvedValueOnce(draftResult(args));
+      await runEventAssistant({ token: 'token-ai', messages, form });
+      expect(mcp.callTool).toHaveBeenLastCalledWith({ name: 'update_draft', arguments: args });
+    }
+    expect(findAddress).not.toHaveBeenCalled();
   });
 
   it('le dernier brouillon fait foi : un champ retiré disparaît', async () => {
@@ -201,7 +274,8 @@ describe('runEventAssistant', () => {
       .mockResolvedValueOnce(textAnswer('Quel jour ?'));
     mcp.callTool.mockResolvedValue(draftResult(draft, ['date']));
 
-    const result = await runEventAssistant({ token: 'token-ai', messages });
+    const form = { place: 'Chez moi' }; // lieu déjà choisi
+    const result = await runEventAssistant({ token: 'token-ai', messages, form });
 
     expect(mcp.callTool).toHaveBeenCalled();
     expect(result).toMatchObject({ reply: 'Quel jour ?', draft });
@@ -215,19 +289,19 @@ describe('runEventAssistant', () => {
           message: {
             role: 'assistant',
             tool_calls: [
-              { id: 'c1', function: { name: 'search_address', arguments: { query: 'paris' } } },
+              { id: 'c1', function: { name: 'update_draft', arguments: { title: 'Apéro' } } },
             ],
           },
         }),
       )
-      .mockResolvedValueOnce(textAnswer('Laquelle ?'));
-    mcp.callTool.mockResolvedValue({ content: [{ type: 'text', text: '1. Paris' }] });
+      .mockResolvedValueOnce(textAnswer('Quel jour ?'));
+    mcp.callTool.mockResolvedValue(draftResult({ title: 'Apéro' }));
 
     await runEventAssistant({ token: 'token-ai', messages });
 
     expect(mcp.callTool).toHaveBeenCalledWith({
-      name: 'search_address',
-      arguments: { query: 'paris' },
+      name: 'update_draft',
+      arguments: { title: 'Apéro' },
     });
   });
 
@@ -246,7 +320,7 @@ describe('runEventAssistant', () => {
     expect(result.draft).toBeNull();
   });
 
-  it.each(['create_event', 'preview_event'])(
+  it.each(['create_event', 'preview_event', 'search_address'])(
     'refuse %s même si le LLM le demande',
     async (name) => {
       fetch
@@ -269,8 +343,8 @@ describe('runEventAssistant', () => {
   });
 
   it('s’arrête après 5 allers-retours d’outils', async () => {
-    fetch.mockImplementation(async () => toolCall('search_address', { query: 'paris' }));
-    mcp.callTool.mockResolvedValue({ content: [{ type: 'text', text: '1. Paris' }] });
+    fetch.mockImplementation(async () => toolCall('update_draft', { title: 'Apéro' }));
+    mcp.callTool.mockResolvedValue(draftResult({ title: 'Apéro' }));
 
     const result = await runEventAssistant({ token: 'token-ai', messages });
 

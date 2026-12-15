@@ -10,6 +10,7 @@
 // avant de répondre (reasoning désactivé : 2 à 3 fois plus rapide pour remplir un formulaire).
 const { Client, StreamableHTTPClientTransport } = require('@modelcontextprotocol/client');
 const { assistantError, callOpenRouter, transcribe } = require('./openRouter');
+const { findAddress } = require('./findAddress');
 
 const DEFAULT_MODEL = 'anthropic/claude-haiku-5.5';
 
@@ -18,7 +19,9 @@ const MAX_TOOL_ROUNDS = 5;
 
 // Dans l'app, l'IA remplit le formulaire avec update_draft et ne crée rien : l'utilisateur appuie
 // sur « Créer un événement ». create_event et preview_event ne sont donc pas donnés au LLM.
-const HIDDEN_TOOLS = ['create_event', 'preview_event'];
+// search_address non plus : le backend cherche lui-même l'adresse du lieu (withAddress),
+// et l'app montre la liste des adresses quand il y a un doute.
+const HIDDEN_TOOLS = ['create_event', 'preview_event', 'search_address'];
 
 // Les champs du formulaire que l'IA peut lire et remplir
 const FORM_FIELDS = [
@@ -46,20 +49,20 @@ const APP_RULES = [
   '(ex. « Soirée indienne », « Baptême »), jamais « autre ».',
   "S'il ne donne pas de nom, invente un titre court et accrocheur qui correspond à l'événement",
   '(32 caractères maximum, ex. « Apéro de Noël chez Léa ») et mets-le dans title sans le demander.',
-  'Pour un lieu, utilise search_address. Ici, ne montre pas toute la liste et ne propose pas de lieu',
-  "libre quand l'utilisateur a donné une adresse : si une adresse trouvée a le même numéro, la même rue",
-  'et la même ville que ce qu’il a dit, mets-la directement dans address, sans demander.',
-  'Ne demande à choisir que si la ville manque ou ne correspond à aucune adresse, en citant 2 adresses courtes.',
-  'Un lieu sans adresse exacte (« chez moi », « chez Tati ») va directement dans place, puis demande :',
-  '« Tu veux mettre une vraie adresse pour qu’il apparaisse sur la carte ? ».',
-  "S'il donne une adresse, cherche-la avec search_address et mets-la dans address (sans place).",
-  "S'il refuse, garde place tel quel et ne repose plus la question.",
+  "Pour un lieu sur place, mets dans place ce que l'utilisateur a dit, tel quel, sans « à » devant",
+  '(ex. « Lyon », « 10 rue de la Paix Paris », « Le Perchoir Paris », « Chez moi »).',
+  "Ne mets jamais address toi-même : l'app cherche l'adresse et le résultat de update_draft dit",
+  'si le lieu est trouvé, ou s’il est à choisir dans la liste. À choisir : ta réponse est seulement',
+  '« Choisis ton adresse dans la liste ? ». Ne cite jamais d’adresse.',
+  'Quand il a choisi (« J’ai choisi l’adresse … », « Je garde … comme lieu »), ou si address ou place',
+  'est déjà rempli dans le formulaire, le lieu est choisi : renvoie-le tel quel (même champ, même texte)',
+  'et ne repose plus de question dessus.',
   '',
   'Tu ne répètes jamais ce qui est rempli, tu ne résumes pas, tu ne confirmes pas.',
   'Ta réponse est seulement la question sur ce qui manque encore, en quelques mots',
   '(ex. « Quel jour et à quelle heure ? », « Public ou privé ? »). Deux questions au plus.',
   "Une question se termine toujours par « ? » : l'app réécoute l'utilisateur après chaque question.",
-  "Quand il ne manque plus rien et que l'utilisateur a répondu pour l'adresse, réponds seulement :",
+  'Quand il ne manque plus rien et que le lieu est choisi, réponds seulement :',
   '« C’est prêt ! Ajoute une photo si tu veux, puis appuie sur Créer un événement. »',
   "Tu ne crées jamais l'événement et tu ne dis jamais que tu le crées.",
   'Tes réponses sont lues à voix haute : texte simple, sans markdown, sans liste et sans emoji.',
@@ -144,6 +147,23 @@ function toolArguments(call) {
   return typeof args === 'string' ? JSON.parse(args || '{}') : args;
 }
 
+// Le lieu dit par l'utilisateur (place) devient une adresse quand l'IGN la trouve sans doute possible
+// (« Lyon », « 10 rue de la paix Paris »). Sinon il reste dans place, et l'app montre la liste des
+// adresses (toChoose). Un lieu déjà choisi dans le formulaire ne change pas.
+async function withAddress(args, form) {
+  const place = typeof args.place === 'string' ? args.place.trim() : '';
+  if (!place || args.address || args.format === 'virtual' || place === form.place) {
+    return { args, found: false, toChoose: false };
+  }
+  const address = await findAddress(place);
+  if (!address) return { args, found: false, toChoose: true };
+  const { place: _said, ...rest } = args;
+  return { args: { ...rest, address }, found: true, toChoose: false };
+}
+
+// Lieu à choisir dans la liste de l'app : la réponse est toujours celle-ci (le LLM l'oublie parfois)
+const CHOOSE_PLACE = 'Choisis ton adresse dans la liste ?';
+
 // Les outils et le prompt du serveur MCP changent rarement : on les garde 10 minutes
 // (le prompt contient la date du jour) au lieu de les redemander à chaque message
 const CACHE_MS = 10 * 60 * 1000;
@@ -227,6 +247,7 @@ async function runEventAssistant({ token, messages, form, audio }) {
     ];
     let draft = null;
     let missing = null;
+    let placeToChoose = false; // le dernier update_draft a laissé un lieu à choisir dans la liste
 
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       const { message } = await askLlm(history, llmTools);
@@ -237,6 +258,7 @@ async function runEventAssistant({ token, messages, form, audio }) {
       // (on regarde tool_calls, pas finish_reason : OpenRouter met parfois « stop » avec des outils)
       if (!message.tool_calls?.length) {
         const reply = withoutMarkdown(messageText(message.content));
+        if (placeToChoose && draft?.place) return { heard, reply: CHOOSE_PLACE, draft, missing };
         return { heard, reply: reply || LOST_REPLY, draft, missing };
       }
 
@@ -250,14 +272,23 @@ async function runEventAssistant({ token, messages, form, audio }) {
           content = "Erreur : outil indisponible dans l'app, utilise update_draft.";
         } else {
           try {
-            const result = await mcp.callTool({ name, arguments: toolArguments(call) });
+            let args = toolArguments(call);
+            let found = false;
+            let toChoose = false;
+            if (name === 'update_draft')
+              ({ args, found, toChoose } = await withAddress(args, cleanForm(form)));
+            const result = await mcp.callTool({ name, arguments: args });
             // Le dernier brouillon fait foi : le LLM y met TOUS les champs connus, donc un champ
             // absent a été retiré (ex. « Chez moi » remplacé par une adresse à choisir)
             if (name === 'update_draft' && !result.isError) {
               draft = result.structuredContent.draft;
               missing = result.structuredContent.missing;
+              placeToChoose = toChoose;
             }
             content = toolText(result);
+            if (found) content += '\nLieu trouvé et rempli : le lieu est choisi, n’en parle pas.';
+            if (toChoose)
+              content += `\nLieu à choisir dans la liste de l’app : réponds « ${CHOOSE_PLACE} ».`;
           } catch (error) {
             // Arguments illisibles ou outil inconnu : le LLM lit l'erreur et réessaie
             content = `Erreur : ${error.message}`;
