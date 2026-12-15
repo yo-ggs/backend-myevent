@@ -1,7 +1,8 @@
-// Assistant IA : POST /ai/event-assistant
-// La route vérifie l'utilisateur et la conversation, puis appelle modules/eventAssistant.
-// Ce module (Claude + serveur MCP) est remplacé par un faux : il a ses propres tests.
+// Assistant vocal : POST /ai/event-assistant et POST /ai/transcribe
+// Les routes vérifient l'utilisateur et ce qu'il envoie, puis appellent les modules.
+// Ces modules (OpenRouter + serveur MCP) sont remplacés par des faux : ils ont leurs propres tests.
 jest.mock('../modules/eventAssistant');
+jest.mock('../modules/openRouter');
 
 const request = require('supertest');
 const {
@@ -14,6 +15,7 @@ const {
 assertTestDatabase();
 const app = require('../app');
 const { runEventAssistant } = require('../modules/eventAssistant');
+const { transcribe } = require('../modules/openRouter');
 
 beforeEach(async () => {
   await clearDatabase();
@@ -28,29 +30,38 @@ const conversation = [{ role: 'user', content: 'Je veux organiser un apéro' }];
 describe('POST /ai/event-assistant', () => {
   it('renvoie la réponse de l’assistant, avec le token de l’utilisateur', async () => {
     const { auth } = await createLoggedUser('token-ai');
-    runEventAssistant.mockResolvedValue({ reply: 'Super ! Quel nom ?', draft: null, onMap: null });
+    runEventAssistant.mockResolvedValue({
+      reply: 'Super ! Quel nom ?',
+      draft: null,
+      missing: null,
+    });
+    const form = { title: 'Apéro' };
 
-    const res = await ask({ messages: conversation }, auth);
+    const res = await ask({ messages: conversation, form }, auth);
 
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({
       result: true,
       reply: 'Super ! Quel nom ?',
       draft: null,
-      onMap: null,
+      missing: null,
     });
-    expect(runEventAssistant).toHaveBeenCalledWith({ token: 'token-ai', messages: conversation });
+    expect(runEventAssistant).toHaveBeenCalledWith({
+      token: 'token-ai',
+      messages: conversation,
+      form,
+    });
   });
 
-  it('renvoie le brouillon vérifié pour la carte récapitulative', async () => {
+  it('renvoie le brouillon et les champs qui manquent, pour remplir le formulaire', async () => {
     const { auth } = await createLoggedUser('token-ai');
     const draft = { title: 'Apéro', format: 'inPerson', place: 'Chez moi' };
-    runEventAssistant.mockResolvedValue({ reply: 'Vérifie la carte', draft, onMap: false });
+    runEventAssistant.mockResolvedValue({ reply: 'Quel type ?', draft, missing: ['type'] });
 
     const res = await ask({ messages: conversation }, auth);
 
     expect(res.body.draft).toEqual(draft);
-    expect(res.body.onMap).toBe(false);
+    expect(res.body.missing).toEqual(['type']);
   });
 
   it('refuse un utilisateur non connecté (401)', async () => {
@@ -85,10 +96,10 @@ describe('POST /ai/event-assistant', () => {
   // Chaque cause de panne a son code et son message, pour savoir d'où vient le problème
   it.each([
     ['mcp', 502, 'Serveur MCP injoignable'],
-    ['mistralLimit', 429, 'trop de demandes'],
-    ['mistralModel', 502, 'MISTRAL_MODEL'],
-    ['mistralKey', 502, 'MISTRAL_API_KEY'],
-    ['mistral', 502, 'Mistral ne répond pas'],
+    ['llmLimit', 429, 'trop de demandes'],
+    ['llmCredit', 502, 'crédit OpenRouter épuisé'],
+    ['llmKey', 502, 'OPEN_ROUTER_API_KEY'],
+    ['llm', 502, 'ne répond pas'],
     ['config', 500, 'mal configuré'],
   ])('panne « %s » → %i avec un message clair', async (reason, status, text) => {
     const { auth } = await createLoggedUser('token-ai');
@@ -112,5 +123,54 @@ describe('POST /ai/event-assistant', () => {
     expect(res.statusCode).toBe(502);
     expect(res.body).toMatchObject({ reason: 'unknown' });
     expect(res.body.error).toContain('indisponible');
+  });
+});
+
+describe('POST /ai/transcribe', () => {
+  const send = (auth, file) => {
+    const req = request(app).post('/ai/transcribe').set(auth);
+    return file ? req.attach('audio', file.buffer, file.options) : req;
+  };
+  const recording = { buffer: Buffer.from('faux audio'), options: 'voix.m4a' };
+
+  it('renvoie le texte dit, avec l’enregistrement reçu', async () => {
+    const { auth } = await createLoggedUser('token-ai');
+    transcribe.mockResolvedValue('Un apéro samedi chez moi');
+
+    const res = await send(auth, recording);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ result: true, text: 'Un apéro samedi chez moi' });
+    expect(transcribe.mock.calls[0][0].name).toBe('voix.m4a');
+  });
+
+  it('refuse un utilisateur non connecté (401)', async () => {
+    const res = await send({}, recording);
+
+    expect(res.statusCode).toBe(401);
+    expect(transcribe).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['sans fichier', null],
+    ['un fichier qui n’est pas de l’audio', { buffer: Buffer.from('x'), options: 'photo.jpg' }],
+  ])('refuse une requête %s (400)', async (_, file) => {
+    const { auth } = await createLoggedUser('token-ai');
+
+    const res = await send(auth, file);
+
+    expect(res.statusCode).toBe(400);
+    expect(transcribe).not.toHaveBeenCalled();
+  });
+
+  it('panne d’OpenRouter → le message clair de la cause', async () => {
+    const { auth } = await createLoggedUser('token-ai');
+    transcribe.mockRejectedValue(Object.assign(new Error('HTTP 402'), { reason: 'llmCredit' }));
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = await send(auth, recording);
+
+    expect(res.statusCode).toBe(502);
+    expect(res.body).toMatchObject({ result: false, reason: 'llmCredit' });
   });
 });

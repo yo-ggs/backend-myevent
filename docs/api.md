@@ -53,7 +53,8 @@ URL de base en local : `http://localhost:3000`
 | DELETE | `/events/:eventId/coorganisers/:userId` | Retirer un coorganisateur, se retirer soi-même ou annuler une demande | Oui | ✅ |
 | PUT | `/events/:eventId/coorganiser-request` | Répondre à une demande de coorganisation : `both`, `guest` ou `decline` | Oui | ✅ |
 | POST | `/publications` | Publier dans un event | Oui | 🔴 à coder (test prêt) |
-| POST | `/ai/event-assistant` | Assistant IA de création d'event (Mistral + serveur MCP) : renvoie sa réponse et un brouillon | Oui | ✅ |
+| POST | `/ai/event-assistant` | Assistant vocal de création d'event (OpenRouter + serveur MCP) : sa réponse et les champs à remplir | Oui | ✅ |
+| POST | `/ai/transcribe` | Transformer un enregistrement vocal en texte (OpenRouter) | Oui | ✅ |
 | POST | `/api/upload` | Envoyer une image ou une vidéo sur Cloudinary | Non | ✅ |
 
 > Les routes 🔴 sont développées en **TDD** : leur test existe déjà dans `tests/` et décrit le contrat ci-dessous. La route est terminée quand son test passe au vert (`yarn test <nom>`).
@@ -700,31 +701,27 @@ Publie un post, un sondage ou un compte à rebours dans un event. L'`author` est
 
 ### POST /ai/event-assistant
 
-Discute avec l'assistant de création d'event. Le backend joue le rôle de **client MCP** : il se connecte au serveur MCP (dépôt `mcp-myevent`) avec le token de l'utilisateur, donne ses outils à Mistral et appelle les outils que Mistral demande (adresse, aperçu…). L'assistant **ne crée pas** l'event : quand le brouillon est complet, il renvoie `draft`, le front affiche une carte récapitulative et, au tap sur « Créer », appelle `POST /events` avec `draft`.
+L'assistant vocal du formulaire de création. Le backend joue le rôle de **client MCP** : il se connecte au serveur MCP (dépôt `mcp-myevent`) avec le token de l'utilisateur, donne ses outils au LLM (via **OpenRouter**) et appelle les outils que le LLM demande (`search_address`, `update_draft`). L'assistant **ne crée pas** l'event : il renvoie `draft`, que le front recopie dans son formulaire. L'utilisateur crée l'event avec le bouton « Créer un événement » (`POST /events`). `create_event` et `preview_event` ne sont pas donnés au LLM.
 
-Le front garde la conversation (texte seulement) et la renvoie **en entier** à chaque message.
+Le front garde la conversation (texte seulement) et la renvoie **en entier** à chaque message, avec `form`, l'état actuel du formulaire : l'IA sait ce qui est déjà rempli (à la main ou par elle).
 
 **Protégée** : oui (`Authorization: Bearer <token>`)
 
-**Variables d'environnement** : `MISTRAL_API_KEY` (clé créée sur console.mistral.ai), `MCP_URL` (ex. `http://localhost:3001/mcp`), `MISTRAL_MODEL` (facultatif, `ministral-14b-latest` par défaut : avec l'offre gratuite de Mistral, c'est l'un des seuls modèles autorisés, à 2 requêtes par minute).
-
-Le gras et les titres markdown sont retirés de `reply` : l'app affiche du texte brut.
+**Variables d'environnement** : `OPEN_ROUTER_API_KEY`, `MCP_URL` (ex. `http://localhost:3001/mcp`), `OPEN_ROUTER_MODEL` (facultatif, `anthropic/claude-haiku-5.5` par défaut).
 
 **Body** (JSON)
 
-| Champ      | Type  | Obligatoire | Description                                                                                       |
-| ---------- | ----- | ----------- | ------------------------------------------------------------------------------------------------- |
-| `messages` | Array | oui         | 1 à 30 messages `{ role: "user" \| "assistant", content: "..." }`, 2000 caractères max par message |
+| Champ      | Type   | Obligatoire | Description                                                                                         |
+| ---------- | ------ | ----------- | --------------------------------------------------------------------------------------------------- |
+| `messages` | Array  | oui         | 1 à 30 messages `{ role: "user" \| "assistant", content: "..." }`, 2000 caractères max par message |
+| `form`     | Object | non         | Le formulaire actuel : `title`, `type`, `date`, `format`, `address`, `place`, `onlineUrl`, `visibility`, `showGuestList` (les autres champs sont ignorés) |
 
 Le premier et le dernier message sont ceux de l'utilisateur.
 
 ```json
 {
-  "messages": [
-    { "role": "user", "content": "Je veux organiser un apéro samedi soir" },
-    { "role": "assistant", "content": "Super ! À quelle heure, et où ?" },
-    { "role": "user", "content": "19 h chez moi" }
-  ]
+  "messages": [{ "role": "user", "content": "Un apéro samedi 19 décembre à 19 h chez moi, en privé" }],
+  "form": {}
 }
 ```
 
@@ -733,41 +730,65 @@ Le premier et le dernier message sont ceux de l'utilisateur.
 ```json
 {
   "result": true,
-  "reply": "Voici le récapitulatif… Vérifie la carte et appuie sur « Créer ».",
+  "reply": "C'est noté. Quel nom veux-tu donner à l'événement ?",
   "draft": {
-    "title": "Apéro du samedi",
     "type": "apero",
     "date": "2026-12-19T19:00:00+01:00",
     "format": "inPerson",
-    "place": "chez moi",
-    "visibility": "private",
-    "showGuestList": true
+    "place": "Chez moi",
+    "visibility": "private"
   },
-  "onMap": false
+  "missing": ["title"]
 }
 ```
 
-`draft` et `onMap` valent `null` tant que l'assistant n'a pas encore fait d'aperçu. `onMap: false` : pas d'adresse exacte, l'event n'apparaîtra pas sur la carte (afficher l'avertissement).
+- `draft` : le brouillon **complet** du dernier `update_draft` (le LLM y met tous les champs connus) : un champ absent a été retiré. `null` si l'IA n'a rien enregistré pendant ce message.
+- `missing` : les champs obligatoires qui manquent encore (`title`, `type`, `date`, `format`, `visibility`, `address` pour un lieu, `onlineUrl` pour un lien). `null` si l'IA n'a rien enregistré.
+- `address` = adresse exacte choisie parmi les propositions (event sur la carte), `place` = lieu libre (« Chez moi », pas sur la carte).
 
 **Erreurs**
 
-| Code | Cas                                                                     |
-| ---- | ----------------------------------------------------------------------- |
-| 400  | `messages` absent ou invalide (rôle, texte vide, trop long, trop de messages, ne finit pas par l'utilisateur) |
-| 401  | Non connecté                                                            |
-| 4xx/5xx | Panne de l'assistant : voir le tableau ci-dessous |
+| Code    | Cas                                                                                                            |
+| ------- | -------------------------------------------------------------------------------------------------------------- |
+| 400     | `messages` absent ou invalide (rôle, texte vide, trop long, trop de messages, ne finit pas par l'utilisateur) |
+| 401     | Non connecté                                                                                                   |
+| 4xx/5xx | Panne de l'assistant : voir le tableau ci-dessous                                                              |
 
-En cas de panne, la réponse contient aussi `reason`, la cause, pour savoir d'où vient le problème. Le détail technique (code HTTP de Mistral, adresse du serveur MCP) est dans les logs du serveur (Render → Logs, ligne `Erreur assistant IA`).
+En cas de panne, la réponse contient aussi `reason`, la cause, pour savoir d'où vient le problème. Le détail technique (code HTTP d'OpenRouter, adresse du serveur MCP) est dans les logs du serveur (Render → Logs, ligne `Erreur assistant IA`).
 
-| `reason`       | Code | Cause                                                                                      |
-| -------------- | ---- | ------------------------------------------------------------------------------------------ |
-| `mcp`          | 502  | Serveur MCP injoignable : `MCP_URL` fausse, serveur arrêté ou en veille (Render)           |
-| `mistralLimit` | 429  | Trop de requêtes à Mistral (2 par minute avec l'offre gratuite) : réessayer dans une minute |
-| `mistralModel` | 502  | Le modèle de `MISTRAL_MODEL` n'est pas autorisé avec cette clé (limite à 0 requête)        |
-| `mistralKey`   | 502  | Clé `MISTRAL_API_KEY` refusée par Mistral                                                  |
-| `mistral`      | 502  | Mistral injoignable ou en erreur                                                           |
-| `config`       | 500  | `MISTRAL_API_KEY` ou `MCP_URL` absent du `.env`                                            |
-| `unknown`      | 502  | Autre panne                                                                                |
+| `reason`    | Code | Cause                                                                            |
+| ----------- | ---- | -------------------------------------------------------------------------------- |
+| `mcp`       | 502  | Serveur MCP injoignable : `MCP_URL` fausse, serveur arrêté ou en veille (Render) |
+| `llmLimit`  | 429  | Trop de requêtes (OpenRouter ou fournisseur du modèle) : réessayer dans une minute |
+| `llmCredit` | 502  | Crédit OpenRouter épuisé (ou limite de la clé atteinte)                          |
+| `llmKey`    | 502  | Clé `OPEN_ROUTER_API_KEY` refusée                                                |
+| `llm`       | 502  | OpenRouter injoignable ou en erreur                                              |
+| `config`    | 500  | `OPEN_ROUTER_API_KEY` ou `MCP_URL` absent du `.env`                              |
+| `unknown`   | 502  | Autre panne                                                                      |
+
+### POST /ai/transcribe
+
+Transforme un enregistrement vocal en texte (français), avec OpenRouter. La clé reste dans le backend : l'app envoie l'audio ici, jamais directement à OpenRouter.
+
+**Protégée** : oui (`Authorization: Bearer <token>`)
+
+**Variable d'environnement** : `OPEN_ROUTER_TRANSCRIBE_MODEL` (facultatif, `openai/whisper-large-v3-turbo` par défaut : testé sur du français, exact, environ 1,4 s et 0,00003 $ par phrase).
+
+**Body** (`multipart/form-data`)
+
+| Champ   | Type          | Obligatoire | Description                                                         |
+| ------- | ------------- | ----------- | ------------------------------------------------------------------- |
+| `audio` | Fichier audio | oui         | Un seul enregistrement (`.m4a` de l'app, ou mp3, wav…), 10 Mo max   |
+
+**Réponse 200**
+
+```json
+{ "result": true, "text": "Un apéro samedi 19 décembre à 19 h chez moi" }
+```
+
+`text` peut être vide si rien n'a été entendu.
+
+**Erreurs** : 400 (pas de fichier, plusieurs fichiers, pas de l'audio, trop lourd), 401 (non connecté), et les pannes `llm*` / `config` du tableau ci-dessus.
 
 ---
 
