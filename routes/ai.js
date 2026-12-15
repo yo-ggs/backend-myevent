@@ -3,6 +3,7 @@ const express = require('express');
 const getUserFromHeaders = require('../modules/auth');
 const { runEventAssistant } = require('../modules/eventAssistant');
 const { generateCover } = require('../modules/coverImage');
+const { speak } = require('../modules/voice');
 
 const router = express.Router();
 
@@ -176,6 +177,37 @@ router.post('/cover-image', async (req, res) => {
   try {
     const image = await generateCover({ description: description.trim(), title, type });
     return res.json({ result: true, image });
+  } catch (error) {
+    return sendAssistantError(res, error);
+  }
+});
+
+// Une phrase de l'assistant : 300 caractères au plus (ses réponses font une ou deux phrases)
+const MAX_SPEECH_LENGTH = 300;
+
+// POST /ai/speech : { text } → la phrase lue par la voix de l'organisateur IA (MP3 en base64).
+// Le front affiche la réponse tout de suite, puis la lit avec ce fichier. ~1,2 s, ~0,001 $.
+router.post('/speech', async (req, res) => {
+  const user = await getUserFromHeaders(req.headers);
+
+  if (!user) {
+    return res.status(401).json({
+      result: false,
+      error: 'Tu dois être connecté pour utiliser l’organisateur IA.',
+    });
+  }
+
+  const { text } = req.body ?? {};
+  if (!isText(text, 1, MAX_SPEECH_LENGTH)) {
+    return res.status(400).json({
+      result: false,
+      error: `Texte à lire manquant (${MAX_SPEECH_LENGTH} caractères au maximum).`,
+    });
+  }
+
+  try {
+    const audio = await speak(text.trim());
+    return res.json({ result: true, audio });
   } catch (error) {
     return sendAssistantError(res, error);
   }

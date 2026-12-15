@@ -3,6 +3,7 @@
 // Ces modules (OpenRouter + serveur MCP) sont remplacés par des faux : ils ont leurs propres tests.
 jest.mock('../modules/eventAssistant');
 jest.mock('../modules/coverImage');
+jest.mock('../modules/voice');
 
 const request = require('supertest');
 const {
@@ -16,6 +17,7 @@ assertTestDatabase();
 const app = require('../app');
 const { runEventAssistant } = require('../modules/eventAssistant');
 const { generateCover } = require('../modules/coverImage');
+const { speak } = require('../modules/voice');
 
 beforeEach(async () => {
   await clearDatabase();
@@ -293,5 +295,46 @@ describe('POST /ai/cover-image', () => {
 
     expect(res.statusCode).toBe(status);
     expect(res.body).toEqual({ result: false, error, reason });
+  });
+});
+
+describe('POST /ai/speech', () => {
+  const say = (body, auth = {}) => request(app).post('/ai/speech').set(auth).send(body);
+  const audio = { mimeType: 'audio/mpeg', base64: 'AAAA' };
+
+  it('renvoie la phrase lue par la voix de l’organisateur IA', async () => {
+    const { auth } = await createLoggedUser('token-ai');
+    speak.mockResolvedValue(audio);
+
+    const res = await say({ text: '  Quel jour ?  ' }, auth);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ result: true, audio });
+    expect(speak).toHaveBeenCalledWith('Quel jour ?');
+  });
+
+  it('refuse un utilisateur non connecté (401)', async () => {
+    const res = await say({ text: 'Quel jour ?' });
+
+    expect(res.statusCode).toBe(401);
+    expect(speak).not.toHaveBeenCalled();
+  });
+
+  it('refuse un texte vide ou trop long (400)', async () => {
+    const { auth } = await createLoggedUser('token-ai');
+
+    expect((await say({ text: '   ' }, auth)).statusCode).toBe(400);
+    expect((await say({ text: 'a'.repeat(301) }, auth)).statusCode).toBe(400);
+    expect(speak).not.toHaveBeenCalled();
+  });
+
+  it('renvoie le message de la panne quand la voix échoue', async () => {
+    const { auth } = await createLoggedUser('token-ai');
+    speak.mockRejectedValue(Object.assign(new Error('402'), { reason: 'llmCredit' }));
+
+    const res = await say({ text: 'Quel jour ?' }, auth);
+
+    expect(res.statusCode).toBe(502);
+    expect(res.body).toMatchObject({ result: false, reason: 'llmCredit' });
   });
 });

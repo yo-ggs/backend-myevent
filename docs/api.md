@@ -55,6 +55,7 @@ URL de base en local : `http://localhost:3000`
 | POST | `/publications` | Publier dans un event | Oui | 🔴 à coder (test prêt) |
 | POST | `/ai/event-assistant` | Assistant vocal de création d'event (OpenRouter + serveur MCP), en texte ou à la voix : sa réponse et les champs à remplir | Oui | ✅ |
 | POST | `/ai/cover-image` | Photo de couverture dessinée par l'IA à partir d'une description | Oui | ✅ |
+| POST | `/ai/speech` | Une phrase de l'assistant lue par sa voix (MP3) | Oui | ✅ |
 | POST | `/api/upload` | Envoyer une image ou une vidéo sur Cloudinary | Non | ✅ |
 
 > Les routes 🔴 sont développées en **TDD** : leur test existe déjà dans `tests/` et décrit le contrat ci-dessous. La route est terminée quand son test passe au vert (`yarn test <nom>`).
@@ -713,6 +714,7 @@ Le front garde la conversation (texte seulement) et la renvoie **en entier** à 
 - `OPEN_ROUTER_MODEL` (facultatif, `anthropic/claude-haiku-5.5` par défaut) ;
 - `OPEN_ROUTER_TRANSCRIBE_MODEL` (facultatif, `openai/whisper-large-v3-turbo` par défaut : testé sur du français, exact, environ 1,4 s et 0,00003 $ par phrase) ;
 - `OPEN_ROUTER_IMAGE_MODEL` (facultatif, pour `POST /ai/cover-image` : `black-forest-labs/flux-3-image-klein` par défaut).
+- `OPEN_ROUTER_VOICE_MODEL` et `OPEN_ROUTER_VOICE` (facultatifs, pour `POST /ai/speech` : `mistralai/voxtral-mini-tts-3-0` et `fr_marie_neutral` par défaut).
 
 **Vitesse** :
 - à la voix, la transcription et la connexion au serveur MCP partent en même temps ;
@@ -824,6 +826,30 @@ La demande au modèle contient la description, le titre et le type (nom lisible 
 ```
 
 **Erreurs** : 401 (non connecté), 400 (« Décris l'image (500 caractères au maximum). »), et les pannes d'OpenRouter du tableau ci-dessus (`llmLimit`, `llmCredit`, `llmKey`, `llm`, `config`), plus `image` (502) : le modèle n'a pas renvoyé d'image.
+
+### POST /ai/speech
+
+Lit une phrase de l'assistant avec une voix de synthèse naturelle (`modules/voice.js`, route `/api/v1/audio/speech` d'OpenRouter). L'app affiche la réponse de l'IA tout de suite, puis la lit avec ce fichier. Si la voix échoue, l'app se rabat sur la voix du téléphone (`expo-speech`). L'accueil (« Donne-moi le nom, la date, l'heure et le lieu de ton event ! ») est un fichier de l'app, généré une fois avec la même voix : il ne passe pas par cette route.
+
+Choix de la voix (15/12/2026, après écoute de 7 voix françaises) : **Voxtral TTS 3 de Mistral, voix `fr_marie_neutral`** (~1,2 s, ~0,001 $ par phrase). Les autres essais : Microsoft MAI-Voice 2.1 Flash (Harper, Soleil, Marc, ~0,6 s), ElevenLabs Flash 2.5 (Sarah, ~1,4 s), Fish Audio S2.1 (gratuit, ~1 s). Pour changer sans toucher au code : `OPEN_ROUTER_VOICE_MODEL` et `OPEN_ROUTER_VOICE` (la liste des voix d'un modèle : `GET https://openrouter.ai/api/v1/audio/speech/models/{auteur}/{modele}`).
+
+**Body (JSON)**
+
+| Champ  | Type   | Obligatoire | Description                          |
+| ------ | ------ | ----------- | ------------------------------------ |
+| `text` | String | oui         | La phrase à lire, 300 caractères max |
+
+```json
+{ "text": "Quel jour et à quelle heure ?" }
+```
+
+**Réponse 200** (environ 1,2 s, MP3 d'environ 25 Ko pour une phrase, encodé en base64)
+
+```json
+{ "result": true, "audio": { "mimeType": "audio/mpeg", "base64": "SUQzBAAAAAAA..." } }
+```
+
+**Erreurs** : 401 (non connecté), 400 (« Texte à lire manquant (300 caractères au maximum). »), et les pannes d'OpenRouter du tableau ci-dessus (`llmLimit`, `llmCredit`, `llmKey`, `llm`, `config`).
 
 ---
 
