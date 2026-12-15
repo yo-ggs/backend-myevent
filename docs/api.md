@@ -54,6 +54,7 @@ URL de base en local : `http://localhost:3000`
 | PUT | `/events/:eventId/coorganiser-request` | Répondre à une demande de coorganisation : `both`, `guest` ou `decline` | Oui | ✅ |
 | POST | `/publications` | Publier dans un event | Oui | 🔴 à coder (test prêt) |
 | POST | `/ai/event-assistant` | Assistant vocal de création d'event (OpenRouter + serveur MCP), en texte ou à la voix : sa réponse et les champs à remplir | Oui | ✅ |
+| POST | `/ai/cover-image` | Photo de couverture dessinée par l'IA à partir d'une description | Oui | ✅ |
 | POST | `/api/upload` | Envoyer une image ou une vidéo sur Cloudinary | Non | ✅ |
 
 > Les routes 🔴 sont développées en **TDD** : leur test existe déjà dans `tests/` et décrit le contrat ci-dessous. La route est terminée quand son test passe au vert (`yarn test <nom>`).
@@ -710,7 +711,8 @@ Le front garde la conversation (texte seulement) et la renvoie **en entier** à 
 - `OPEN_ROUTER_API_KEY` ;
 - `MCP_URL` (ex. `http://localhost:3001/mcp`) ;
 - `OPEN_ROUTER_MODEL` (facultatif, `anthropic/claude-haiku-5.5` par défaut) ;
-- `OPEN_ROUTER_TRANSCRIBE_MODEL` (facultatif, `openai/whisper-large-v3-turbo` par défaut : testé sur du français, exact, environ 1,4 s et 0,00003 $ par phrase).
+- `OPEN_ROUTER_TRANSCRIBE_MODEL` (facultatif, `openai/whisper-large-v3-turbo` par défaut : testé sur du français, exact, environ 1,4 s et 0,00003 $ par phrase) ;
+- `OPEN_ROUTER_IMAGE_MODEL` (facultatif, pour `POST /ai/cover-image` : `google/gemini-nano-banana-2.1` par défaut).
 
 **Vitesse** :
 - à la voix, la transcription et la connexion au serveur MCP partent en même temps ;
@@ -726,7 +728,7 @@ Deux façons d'envoyer le nouveau message de l'utilisateur :
 | Champ      | Type   | Obligatoire | Description                                                                                         |
 | ---------- | ------ | ----------- | --------------------------------------------------------------------------------------------------- |
 | `messages` | Array  | oui         | 1 à 30 messages `{ role: "user" \| "assistant", content: "..." }`, 2000 caractères max par message |
-| `form`     | Object | non         | Le formulaire actuel : `title`, `type`, `date`, `format`, `address`, `place`, `onlineUrl`, `visibility`, `showGuestList` (les autres champs sont ignorés) |
+| `form`     | Object | non         | Le formulaire actuel : `title`, `type`, `date`, `format`, `address`, `place`, `onlineUrl`, `visibility`, `showGuestList`, et `hasPhoto` (une photo de couverture est déjà là). Les autres champs sont ignorés |
 
 Le premier et le dernier message sont ceux de l'utilisateur.
 
@@ -772,6 +774,7 @@ Le backend transcrit l'audio en français et l'ajoute à la conversation comme m
   - **Sans doute possible**, il devient `address` (event sur la carte). C'est le cas d'une ville du même nom (« à Lyon » → `"Lyon"`, « Saint-Malo » plutôt que la rue « Saint Malo » de Ploërmel), ou d'un 1er résultat avec un score d'au moins 0,9 et 0,2 de plus que le 2e (« 10 rue de la paix Paris »).
   - **Sinon** (« Le Perchoir Paris », « Chez moi », une adresse sans ville), il reste dans `place` et `reply` vaut toujours « Choisis ton adresse dans la liste ? ». L'app ouvre alors la liste de toutes les adresses trouvées, plus « Utiliser « … » » pour garder le texte comme lieu libre (pas sur la carte). Le choix est renvoyé à l'IA en texte (« J'ai choisi l'adresse … » ou « Je garde … comme lieu »).
   - Un lieu déjà rempli dans `form` (même texte) n'est pas recherché à nouveau. L'outil `search_address` n'est pas donné au LLM dans l'app.
+- **La photo.** Quand tout est rempli et que `form.hasPhoto` vaut `false`, l'IA demande une fois « Tu veux que je génère une photo de couverture ? Décris-moi l'image. ». Si l'utilisateur décrit une image (ou dit oui), le LLM appelle `generate_cover`. C'est un outil de l'app, pas du serveur MCP : il ne touche pas aux données. La réponse contient alors `cover`, la description de l'image, et `reply` vaut « Je dessine ta photo… ». L'app dessine ensuite l'image avec `POST /ai/cover-image`. `cover` est absent quand aucune image n'est demandée.
 
 **Erreurs**
 
@@ -793,6 +796,34 @@ En cas de panne, la réponse contient aussi `reason`, la cause, pour savoir d'o�
 | `llm`       | 502  | OpenRouter injoignable ou en erreur                                              |
 | `config`    | 500  | `OPEN_ROUTER_API_KEY` ou `MCP_URL` absent du `.env`                              |
 | `unknown`   | 502  | Autre panne                                                                      |
+
+### POST /ai/cover-image
+
+Dessine une photo de couverture avec un modèle d'images d'OpenRouter (`modules/coverImage.js`, modèle `OPEN_ROUTER_IMAGE_MODEL`, `google/gemini-nano-banana-2.1` par défaut). L'app l'appelle quand l'assistant a demandé une image (`cover`). Elle enregistre l'image dans un fichier, puis l'envoie avec `POST /events` comme une photo de la galerie.
+
+Choix du modèle (15/12/2026, même description pour 3 modèles) : Nano Banana 2.1 (~9 s, ~0,04 $, la plus fidèle), Flux 3 klein (~7 s, ~0,01 $, moins fidèle), Seedream 5.5 (~18 s, 5,7 Mo : trop lourde).
+
+La demande au modèle contient la description, le titre et le type (nom lisible : « apéro »), et interdit tout texte dans l'image. Format paysage 3:2.
+
+**Body (JSON)**
+
+| Champ         | Type   | Obligatoire | Description                                   |
+| ------------- | ------ | ----------- | --------------------------------------------- |
+| `description` | String | oui         | L'image à dessiner, 3 à 500 caractères       |
+| `title`       | String | non         | Le nom de l'event, 100 caractères max         |
+| `type`        | String | non         | Son type (`apero`, ou un type libre), 100 max |
+
+```json
+{ "description": "Des amis qui trinquent sur une terrasse au coucher du soleil", "title": "Apéro à Lyon", "type": "apero" }
+```
+
+**Réponse 200** (environ 9 s, image JPEG d'environ 1 Mo, encodée en base64)
+
+```json
+{ "result": true, "image": { "mimeType": "image/jpeg", "base64": "/9j/4AAQSkZJRg..." } }
+```
+
+**Erreurs** : 401 (non connecté), 400 (« Décris l'image (500 caractères au maximum). »), et les pannes d'OpenRouter du tableau ci-dessus (`llmLimit`, `llmCredit`, `llmKey`, `llm`, `config`), plus `image` (502) : le modèle n'a pas renvoyé d'image.
 
 ---
 

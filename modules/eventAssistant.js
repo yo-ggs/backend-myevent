@@ -34,7 +34,34 @@ const FORM_FIELDS = [
   'onlineUrl',
   'visibility',
   'showGuestList',
+  'hasPhoto', // une photo de couverture est déjà choisie (dans le formulaire seulement)
 ];
+
+// Un outil de l'app, pas du serveur MCP : il ne touche pas aux données de MyEvent, il demande
+// à l'app de dessiner la photo de couverture (route POST /ai/cover-image, appelée par le front)
+const COVER_TOOL = {
+  type: 'function',
+  function: {
+    name: 'generate_cover',
+    description:
+      "Demande à l'app de dessiner la photo de couverture de l'événement avec une IA d'images. " +
+      "Rien n'est créé : l'image remplace la photo du formulaire.",
+    parameters: {
+      type: 'object',
+      properties: {
+        description: {
+          type: 'string',
+          description:
+            "L'image à dessiner, en français (ex. « Une table de raclette dans un chalet »)",
+        },
+      },
+      required: ['description'],
+    },
+  },
+};
+
+// La réponse quand l'image est demandée : l'app affiche « Je dessine… » pendant le dessin
+const DRAWING = 'Je dessine ta photo…';
 
 // Ajouté au prompt du serveur MCP : ce qui change quand l'assistant tourne dans l'app
 const APP_RULES = [
@@ -62,8 +89,17 @@ const APP_RULES = [
   'Ta réponse est seulement la question sur ce qui manque encore, en quelques mots',
   '(ex. « Quel jour et à quelle heure ? », « Public ou privé ? »). Deux questions au plus.',
   "Une question se termine toujours par « ? » : l'app réécoute l'utilisateur après chaque question.",
-  'Quand il ne manque plus rien et que le lieu est choisi, réponds seulement :',
-  '« C’est prêt ! Ajoute une photo si tu veux, puis appuie sur Créer un événement. »',
+  '',
+  'La photo de couverture : quand il ne manque plus rien, que le lieu est choisi et que hasPhoto',
+  'est false dans le formulaire, demande une seule fois :',
+  '« Tu veux que je génère une photo de couverture ? Décris-moi l’image. »',
+  "S'il décrit une image ou dit oui, appelle generate_cover avec la description de l'image",
+  "(s'il dit juste oui, invente-la d'après l'événement). L'app demande ensuite « Tu en veux une autre ? » :",
+  "s'il en veut une autre, rappelle generate_cover avec la nouvelle description.",
+  "S'il refuse, ou si hasPhoto est true (photo choisie à la main), ne propose plus de photo.",
+  '',
+  'Quand il ne manque plus rien, que le lieu est choisi et que la photo est réglée, réponds seulement :',
+  '« C’est prêt ! Appuie sur Créer un événement. »',
   "Tu ne crées jamais l'événement et tu ne dis jamais que tu le crées.",
   'Tes réponses sont lues à voix haute : texte simple, sans markdown, sans liste et sans emoji.',
 ].join('\n');
@@ -145,6 +181,15 @@ async function askLlm(messages, tools) {
 function toolArguments(call) {
   const args = call.function.arguments;
   return typeof args === 'string' ? JSON.parse(args || '{}') : args;
+}
+
+// Pareil, mais {} si les arguments sont illisibles
+function safeArguments(call) {
+  try {
+    return toolArguments(call) ?? {};
+  } catch {
+    return {};
+  }
 }
 
 // Le lieu dit par l'utilisateur (place) devient une adresse quand l'IGN la trouve sans doute possible
@@ -230,7 +275,11 @@ async function runEventAssistant({ token, messages, form, audio }) {
 
   try {
     // 1. Les outils du serveur MCP, sauf ceux cachés dans l'app
-    const llmTools = tools.filter((t) => !HIDDEN_TOOLS.includes(t.name)).map(toLlmTool);
+    // (plus generate_cover, l'outil de l'app pour la photo)
+    const llmTools = [
+      ...tools.filter((t) => !HIDDEN_TOOLS.includes(t.name)).map(toLlmTool),
+      COVER_TOOL,
+    ];
 
     // 2. Le prompt du serveur MCP (questions à poser, date du jour) + les règles de l'app
     //    + l'état actuel du formulaire
@@ -247,7 +296,8 @@ async function runEventAssistant({ token, messages, form, audio }) {
     ];
     let draft = null;
     let missing = null;
-    let placeToChoose = false; // le dernier update_draft a laissé un lieu à choisir dans la liste
+    let placeToChoose = false;
+    let cover = null; // la description de la photo à dessiner, si l'IA l'a demandée // le dernier update_draft a laissé un lieu à choisir dans la liste
 
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       const { message } = await askLlm(history, llmTools);
@@ -259,6 +309,8 @@ async function runEventAssistant({ token, messages, form, audio }) {
       if (!message.tool_calls?.length) {
         const reply = withoutMarkdown(messageText(message.content));
         if (placeToChoose && draft?.place) return { heard, reply: CHOOSE_PLACE, draft, missing };
+        // Image demandée : le front la dessine avec cover (la description), en affichant DRAWING
+        if (cover) return { heard, reply: DRAWING, draft, missing, cover };
         return { heard, reply: reply || LOST_REPLY, draft, missing };
       }
 
@@ -268,7 +320,16 @@ async function runEventAssistant({ token, messages, form, audio }) {
         const name = call.function.name;
         let content;
 
-        if (HIDDEN_TOOLS.includes(name)) {
+        if (name === 'generate_cover') {
+          // Pas d'appel au serveur MCP : on garde la description, l'app dessine l'image
+          const description = String(safeArguments(call).description ?? '').trim();
+          if (description.length >= 3) {
+            cover = description.slice(0, 500);
+            content = `Image demandée, l'app la dessine. Réponds seulement « ${DRAWING} ».`;
+          } else {
+            content = "Erreur : décris l'image (3 caractères au moins).";
+          }
+        } else if (HIDDEN_TOOLS.includes(name)) {
           content = "Erreur : outil indisponible dans l'app, utilise update_draft.";
         } else {
           try {

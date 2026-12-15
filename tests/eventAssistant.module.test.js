@@ -107,17 +107,13 @@ describe('runEventAssistant', () => {
     expect(body.messages[0].content).toContain('Ne mets jamais address toi-même');
     expect(body.messages[0].content).toContain('« Choisis ton adresse dans la liste ? »');
     expect(body.messages.slice(1)).toEqual(messages);
-    // search_address non plus : le backend cherche l'adresse lui-même
-    expect(body.tools).toEqual([
-      {
-        type: 'function',
-        function: {
-          name: 'update_draft',
-          description: 'Brouillon',
-          parameters: { type: 'object' },
-        },
-      },
-    ]);
+    // search_address non plus : le backend cherche l'adresse lui-même.
+    // En plus : generate_cover, l'outil de l'app pour la photo (pas sur le serveur MCP).
+    expect(body.tools.map((t) => t.function.name)).toEqual(['update_draft', 'generate_cover']);
+    expect(body.tools[0]).toEqual({
+      type: 'function',
+      function: { name: 'update_draft', description: 'Brouillon', parameters: { type: 'object' } },
+    });
     expect(result).toEqual({ heard: null, reply: 'Quel nom ?', draft: null, missing: null });
     // Pas de réflexion avant de répondre : plus rapide
     expect(body.reasoning).toEqual({ enabled: false });
@@ -318,6 +314,51 @@ describe('runEventAssistant', () => {
 
     expect(sentBody(1).messages[3].content).toBe('Erreur : Input validation error: showGuestList');
     expect(result.draft).toBeNull();
+  });
+
+  // ---------- Photo de couverture (outil generate_cover de l'app) ----------
+
+  it('generate_cover → pas d’appel au serveur MCP ; cover = la description, réponse « Je dessine… »', async () => {
+    const description = 'Une table de raclette dans un chalet';
+    fetch
+      .mockResolvedValueOnce(toolCall('generate_cover', { description }))
+      .mockResolvedValueOnce(textAnswer('Super idée, je lance le dessin !'));
+
+    const result = await runEventAssistant({
+      token: 'token-ai',
+      messages,
+      form: { title: 'Raclette', hasPhoto: false },
+    });
+
+    expect(mcp.callTool).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      heard: null,
+      reply: 'Je dessine ta photo…',
+      draft: null,
+      missing: null,
+      cover: description,
+    });
+    expect(sentBody(0).messages[0].content).toContain(
+      'Formulaire actuel : {"title":"Raclette","hasPhoto":false}',
+    );
+    expect(sentBody(0).messages[0].content).toContain('Tu veux que je génère une photo');
+    expect(sentBody(1).messages[3].content).toContain("l'app la dessine");
+  });
+
+  it('generate_cover sans description → erreur rendue au LLM, pas d’image', async () => {
+    fetch
+      .mockResolvedValueOnce(toolCall('generate_cover', { description: '' }))
+      .mockResolvedValueOnce(textAnswer('Décris-moi l’image ?'));
+
+    const result = await runEventAssistant({ token: 'token-ai', messages });
+
+    expect(sentBody(1).messages[3].content).toContain('Erreur : décris l');
+    expect(result).toEqual({
+      heard: null,
+      reply: 'Décris-moi l’image ?',
+      draft: null,
+      missing: null,
+    });
   });
 
   it.each(['create_event', 'preview_event', 'search_address'])(

@@ -2,6 +2,7 @@ const express = require('express');
 
 const getUserFromHeaders = require('../modules/auth');
 const { runEventAssistant } = require('../modules/eventAssistant');
+const { generateCover } = require('../modules/coverImage');
 
 const router = express.Router();
 
@@ -27,6 +28,10 @@ const ERRORS = {
   },
   llmKey: { status: 502, error: 'IA : clé refusée. Vérifie OPEN_ROUTER_API_KEY.' },
   llm: { status: 502, error: 'L’IA (OpenRouter) ne répond pas. Réessaie dans une minute.' },
+  image: {
+    status: 502,
+    error: 'L’image n’a pas pu être dessinée. Réessaie, ou choisis une photo.',
+  },
 };
 const UNKNOWN_ERROR = {
   status: 502,
@@ -127,13 +132,50 @@ router.post('/event-assistant', async (req, res) => {
 
   try {
     // Le token de l'utilisateur part au serveur MCP, qui le renvoie au backend pour chaque action
-    const { heard, reply, draft, missing } = await runEventAssistant({
+    const { heard, reply, draft, missing, cover } = await runEventAssistant({
       token: user.token,
       messages,
       form,
       audio,
     });
-    return res.json({ result: true, heard, reply, draft, missing });
+    return res.json({ result: true, heard, reply, draft, missing, ...(cover && { cover }) });
+  } catch (error) {
+    return sendAssistantError(res, error);
+  }
+});
+
+// Description de l'image : 3 à 500 caractères. Titre et type : facultatifs, 100 caractères au plus.
+const isText = (value, min, max) =>
+  typeof value === 'string' && value.trim().length >= min && value.length <= max;
+
+// POST /ai/cover-image : { description, title, type } → la photo de couverture dessinée par l'IA.
+// Demandée par l'assistant (« Décris-moi l'image »). Le front l'enregistre comme une photo de la
+// galerie, puis l'envoie avec POST /events. Environ 9 s et 0,04 $ par image.
+router.post('/cover-image', async (req, res) => {
+  const user = await getUserFromHeaders(req.headers);
+
+  if (!user) {
+    return res.status(401).json({
+      result: false,
+      error: 'Tu dois être connecté pour utiliser l’assistant.',
+    });
+  }
+
+  const { description, title, type } = req.body ?? {};
+  if (
+    !isText(description, 3, 500) ||
+    (title !== undefined && !isText(title, 0, 100)) ||
+    (type !== undefined && !isText(type, 0, 100))
+  ) {
+    return res.status(400).json({
+      result: false,
+      error: 'Décris l’image (500 caractères au maximum).',
+    });
+  }
+
+  try {
+    const image = await generateCover({ description: description.trim(), title, type });
+    return res.json({ result: true, image });
   } catch (error) {
     return sendAssistantError(res, error);
   }

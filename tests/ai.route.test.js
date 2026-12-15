@@ -2,6 +2,7 @@
 // Les routes vérifient l'utilisateur et ce qu'il envoie, puis appellent les modules.
 // Ces modules (OpenRouter + serveur MCP) sont remplacés par des faux : ils ont leurs propres tests.
 jest.mock('../modules/eventAssistant');
+jest.mock('../modules/coverImage');
 
 const request = require('supertest');
 const {
@@ -14,6 +15,7 @@ const {
 assertTestDatabase();
 const app = require('../app');
 const { runEventAssistant } = require('../modules/eventAssistant');
+const { generateCover } = require('../modules/coverImage');
 
 beforeEach(async () => {
   await clearDatabase();
@@ -208,5 +210,88 @@ describe('POST /ai/event-assistant à la voix (multipart)', () => {
 
     expect(res.statusCode).toBe(502);
     expect(res.body).toMatchObject({ result: false, reason: 'llmCredit' });
+  });
+});
+
+describe('POST /ai/event-assistant : photo demandée', () => {
+  it('renvoie cover, la description de l’image à dessiner', async () => {
+    const { auth } = await createLoggedUser('token-ai');
+    runEventAssistant.mockResolvedValue({
+      reply: 'Je dessine ta photo…',
+      draft: null,
+      missing: null,
+      cover: 'Une table de raclette',
+    });
+
+    const res = await ask({ messages: conversation, form: { hasPhoto: false } }, auth);
+
+    expect(res.body).toEqual({
+      result: true,
+      reply: 'Je dessine ta photo…',
+      draft: null,
+      missing: null,
+      cover: 'Une table de raclette',
+    });
+  });
+});
+
+describe('POST /ai/cover-image', () => {
+  const draw = (body, auth = {}) => request(app).post('/ai/cover-image').set(auth).send(body);
+  const image = { mimeType: 'image/jpeg', base64: 'AAAA' };
+
+  it('renvoie l’image dessinée à partir de la description et de l’événement', async () => {
+    const { auth } = await createLoggedUser('token-ai');
+    generateCover.mockResolvedValue(image);
+
+    const res = await draw(
+      { description: '  Une table de raclette  ', title: 'Raclette', type: 'apero' },
+      auth,
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ result: true, image });
+    expect(generateCover).toHaveBeenCalledWith({
+      description: 'Une table de raclette',
+      title: 'Raclette',
+      type: 'apero',
+    });
+  });
+
+  it('refuse un utilisateur non connecté (401)', async () => {
+    const res = await draw({ description: 'Une table de raclette' });
+
+    expect(res.statusCode).toBe(401);
+    expect(generateCover).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['sans description', {}],
+    ['description trop courte', { description: 'ab' }],
+    ['description trop longue', { description: 'a'.repeat(501) }],
+    ['titre qui n’est pas du texte', { description: 'Une fête', title: 42 }],
+    ['type trop long', { description: 'Une fête', type: 'a'.repeat(101) }],
+  ])('refuse une demande invalide (%s) → 400', async (_case, body) => {
+    const { auth } = await createLoggedUser('token-ai');
+
+    const res = await draw(body, auth);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toBe('Décris l’image (500 caractères au maximum).');
+    expect(generateCover).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['image', 502, 'L’image n’a pas pu être dessinée. Réessaie, ou choisis une photo.'],
+    ['llmCredit', 502, 'IA : crédit OpenRouter épuisé. Ajoute du crédit sur openrouter.ai.'],
+    ['llmLimit', 429, 'IA : trop de demandes. Réessaie dans une minute.'],
+  ])('panne (%s) → %i et un message clair', async (reason, status, error) => {
+    const { auth } = await createLoggedUser('token-ai');
+    generateCover.mockRejectedValue(Object.assign(new Error('détail'), { reason }));
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = await draw({ description: 'Une table de raclette' }, auth);
+
+    expect(res.statusCode).toBe(status);
+    expect(res.body).toEqual({ result: false, error, reason });
   });
 });
