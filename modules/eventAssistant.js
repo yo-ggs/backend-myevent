@@ -104,7 +104,8 @@ const APP_RULES = [
   'tu ne commentes pas (jamais « Super », « Parfait », « Génial », « Très bien »).',
   "Ne parle jamais de la carte ni des avertissements des outils : l'app les montre déjà.",
   'Ta réponse est une seule phrase de 10 mots au plus : la question sur UN élément qui manque',
-  '(ex. « Quel jour et à quelle heure ? », « Public ou privé ? », « Où ça se passe ? »).',
+  '(ex. « Quel jour et à quelle heure ? », « Événement public ou privé ? », « Où ça se passe ? »).',
+  'Pour la visibilité, dis toujours « Événement public ou privé ? » (« Public ou privé ? » seul est flou).',
   "Une question se termine toujours par « ? » : l'app réécoute l'utilisateur après chaque question.",
   '',
   'La photo de couverture : quand il ne manque plus rien, que le lieu est choisi et que hasPhoto',
@@ -116,7 +117,7 @@ const APP_RULES = [
   "S'il refuse, ou si hasPhoto est true (photo choisie à la main), ne propose plus de photo.",
   '',
   'Quand il ne manque plus rien, que le lieu est choisi et que la photo est réglée, réponds seulement :',
-  '« C’est prêt ! Appuie sur Créer un événement. »',
+  '« C’est prêt ! Appuie sur Créer un événement pour inviter des participants. »',
   "Tu ne crées jamais l'événement et tu ne dis jamais que tu le crées.",
   'Tes réponses sont lues à voix haute : texte simple, sans markdown, sans liste et sans emoji.',
 ].join('\n');
