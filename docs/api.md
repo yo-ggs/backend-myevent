@@ -53,7 +53,8 @@ URL de base en local : `http://localhost:3000`
 | DELETE | `/events/:eventId/coorganisers/:userId` | Retirer un coorganisateur, se retirer soi-même ou annuler une demande | Oui | ✅ |
 | PUT | `/events/:eventId/coorganiser-request` | Répondre à une demande de coorganisation : `both`, `guest` ou `decline` | Oui | ✅ |
 | POST | `/publications` | Publier dans un event | Oui | 🔴 à coder (test prêt) |
-| POST | `/ai/event-assistant` | Assistant IA de création d'event (Mistral + serveur MCP) : renvoie sa réponse et un brouillon | Oui | ✅ |
+| POST | `/ai/event-assistant` | Assistant vocal de création d'event (OpenRouter + serveur MCP), en texte ou à la voix : sa réponse et les champs à remplir | Oui | ✅ |
+| POST | `/ai/cover-image` | Photo de couverture dessinée par l'IA à partir d'une description | Oui | ✅ |
 | POST | `/api/upload` | Envoyer une image ou une vidéo sur Cloudinary | Non | ✅ |
 
 > Les routes 🔴 sont développées en **TDD** : leur test existe déjà dans `tests/` et décrit le contrat ci-dessous. La route est terminée quand son test passe au vert (`yarn test <nom>`).
@@ -696,67 +697,133 @@ Publie un post, un sondage ou un compte à rebours dans un event. L'`author` est
 
 ---
 
-## Assistant IA
+## Organisateur IA (assistant de création)
 
 ### POST /ai/event-assistant
 
-Discute avec l'assistant de création d'event. Le backend joue le rôle de **client MCP** : il se connecte au serveur MCP (dépôt `mcp-myevent`) avec le token de l'utilisateur, donne ses outils à Mistral et appelle les outils que Mistral demande (adresse, aperçu…). L'assistant **ne crée pas** l'event : quand le brouillon est complet, il renvoie `draft`, le front affiche une carte récapitulative et, au tap sur « Créer », appelle `POST /events` avec `draft`.
+L'assistant vocal du formulaire de création. Le backend joue le rôle de **client MCP** : il se connecte au serveur MCP (dépôt `mcp-myevent`) avec le token de l'utilisateur, donne ses outils au LLM (via **OpenRouter**) et appelle les outils que le LLM demande (`search_address`, `update_draft`). L'assistant **ne crée pas** l'event : il renvoie `draft`, que le front recopie dans son formulaire. L'utilisateur crée l'event avec le bouton « Créer un événement » (`POST /events`). `create_event` et `preview_event` ne sont pas donnés au LLM.
 
-Le front garde la conversation (texte seulement) et la renvoie **en entier** à chaque message.
+Le front garde la conversation (texte seulement) et la renvoie **en entier** à chaque message, avec `form`, l'état actuel du formulaire : l'IA sait ce qui est déjà rempli (à la main ou par elle).
 
 **Protégée** : oui (`Authorization: Bearer <token>`)
 
-**Variables d'environnement** : `MISTRAL_API_KEY` (clé créée sur console.mistral.ai), `MCP_URL` (ex. `http://localhost:3001/mcp`), `MISTRAL_MODEL` (facultatif, `ministral-14b-latest` par défaut : avec l'offre gratuite de Mistral, c'est l'un des seuls modèles autorisés, à 2 requêtes par minute).
+**Variables d'environnement** :
+- `OPEN_ROUTER_API_KEY` ;
+- `MCP_URL` (ex. `http://localhost:3001/mcp`) ;
+- `OPEN_ROUTER_MODEL` (facultatif, `anthropic/claude-haiku-5.5` par défaut) ;
+- `OPEN_ROUTER_TRANSCRIBE_MODEL` (facultatif, `openai/whisper-large-v3-turbo` par défaut : testé sur du français, exact, environ 1,4 s et 0,00003 $ par phrase) ;
+- `OPEN_ROUTER_IMAGE_MODEL` (facultatif, pour `POST /ai/cover-image` : `google/gemini-nano-banana-2.1` par défaut).
 
-Le gras et les titres markdown sont retirés de `reply` : l'app affiche du texte brut.
+**Vitesse** :
+- à la voix, la transcription et la connexion au serveur MCP partent en même temps ;
+- les outils et le prompt du serveur MCP sont gardés 10 minutes en mémoire ;
+- le LLM répond sans phase de réflexion (`reasoning: { enabled: false }`).
 
-**Body** (JSON)
+Une réponse prend environ 2 à 3,5 s (mesuré le 15/12/2026).
 
-| Champ      | Type  | Obligatoire | Description                                                                                       |
-| ---------- | ----- | ----------- | ------------------------------------------------------------------------------------------------- |
-| `messages` | Array | oui         | 1 à 30 messages `{ role: "user" \| "assistant", content: "..." }`, 2000 caractères max par message |
+Deux façons d'envoyer le nouveau message de l'utilisateur :
+
+**1. En texte : body JSON**
+
+| Champ      | Type   | Obligatoire | Description                                                                                         |
+| ---------- | ------ | ----------- | --------------------------------------------------------------------------------------------------- |
+| `messages` | Array  | oui         | 1 à 30 messages `{ role: "user" \| "assistant", content: "..." }`, 2000 caractères max par message |
+| `form`     | Object | non         | Le formulaire actuel : `title`, `type`, `date`, `format`, `address`, `place`, `onlineUrl`, `visibility`, `showGuestList`, et `hasPhoto` (une photo de couverture est déjà là). Les autres champs sont ignorés |
 
 Le premier et le dernier message sont ceux de l'utilisateur.
 
 ```json
 {
-  "messages": [
-    { "role": "user", "content": "Je veux organiser un apéro samedi soir" },
-    { "role": "assistant", "content": "Super ! À quelle heure, et où ?" },
-    { "role": "user", "content": "19 h chez moi" }
-  ]
+  "messages": [{ "role": "user", "content": "Un apéro samedi 19 décembre à 19 h chez moi, en privé" }],
+  "form": {}
 }
 ```
+
+**2. À la voix : body `multipart/form-data`** (c'est ce qu'utilise l'app)
+
+| Champ      | Type          | Obligatoire | Description                                                                                  |
+| ---------- | ------------- | ----------- | -------------------------------------------------------------------------------------------- |
+| `audio`    | Fichier audio | oui         | Le nouveau message, enregistré (`.m4a` de l'app, ou mp3, wav…), un seul fichier, 10 Mo max |
+| `messages` | Texte JSON    | non         | La conversation **d'avant** (vide, ou finit par l'assistant), mêmes règles qu'en JSON       |
+| `form`     | Texte JSON    | non         | Le formulaire actuel                                                                         |
+
+Le backend transcrit l'audio en français et l'ajoute à la conversation comme message de l'utilisateur. La réponse contient alors aussi `heard`, le texte entendu. Si rien n'a été entendu, `heard` vaut `""`, `reply` vaut `null` et l'IA n'est pas appelée : l'app demande de réessayer.
 
 **Réponse 200**
 
 ```json
 {
   "result": true,
-  "reply": "Voici le récapitulatif… Vérifie la carte et appuie sur « Créer ».",
+  "heard": null,
+  "reply": "C'est noté. Quel nom veux-tu donner à l'événement ?",
   "draft": {
-    "title": "Apéro du samedi",
     "type": "apero",
     "date": "2026-12-19T19:00:00+01:00",
     "format": "inPerson",
-    "place": "chez moi",
-    "visibility": "private",
-    "showGuestList": true
+    "place": "Chez moi",
+    "visibility": "private"
   },
-  "onMap": false
+  "missing": ["title"]
 }
 ```
 
-`draft` et `onMap` valent `null` tant que l'assistant n'a pas encore fait d'aperçu. `onMap: false` : pas d'adresse exacte, l'event n'apparaîtra pas sur la carte (afficher l'avertissement).
+- `heard` : le texte entendu dans `audio` (`null` pour un message en texte).
+- `draft` : le brouillon **complet** du dernier `update_draft` (le LLM y met tous les champs connus) : un champ absent a été retiré. `null` si l'IA n'a rien enregistré pendant ce message.
+- `missing` : les champs obligatoires qui manquent encore (`title`, `type`, `date`, `format`, `visibility`, `address` pour un lieu, `onlineUrl` pour un lien). `null` si l'IA n'a rien enregistré.
+- **Le lieu.** L'IA met ce que l'utilisateur a dit dans `place`. Avant d'envoyer `update_draft` au serveur MCP, le backend le cherche sur le service de l'IGN (`modules/findAddress.js`, 5 résultats comme la liste de l'app) :
+  - **Sans doute possible**, il devient `address` (event sur la carte). C'est le cas d'une ville du même nom (« à Lyon » → `"Lyon"`, « Saint-Malo » plutôt que la rue « Saint Malo » de Ploërmel), ou d'un 1er résultat avec un score d'au moins 0,9 et 0,2 de plus que le 2e (« 10 rue de la paix Paris »).
+  - **Sinon** (« Le Perchoir Paris », « Chez moi », une adresse sans ville), il reste dans `place` et `reply` vaut toujours « Choisis ton adresse dans la liste ? ». L'app ouvre alors la liste de toutes les adresses trouvées, plus « Utiliser « … » » pour garder le texte comme lieu libre (pas sur la carte). Le choix est renvoyé à l'IA en texte (« J'ai choisi l'adresse … » ou « Je garde … comme lieu »).
+  - Un lieu déjà rempli dans `form` (même texte) n'est pas recherché à nouveau. L'outil `search_address` n'est pas donné au LLM dans l'app.
+- **La photo.** Quand tout est rempli et que `form.hasPhoto` vaut `false`, l'IA demande une fois « Tu veux que je génère une photo de couverture ? Décris-moi l'image. ». Si l'utilisateur décrit une image (ou dit oui), le LLM appelle `generate_cover`. C'est un outil de l'app, pas du serveur MCP : il ne touche pas aux données. La réponse contient alors `cover`, la description de l'image, et `reply` vaut « Je dessine ta photo… ». L'app dessine ensuite l'image avec `POST /ai/cover-image`. `cover` est absent quand aucune image n'est demandée.
 
 **Erreurs**
 
-| Code | Cas                                                                     |
-| ---- | ----------------------------------------------------------------------- |
-| 400  | `messages` absent ou invalide (rôle, texte vide, trop long, trop de messages, ne finit pas par l'utilisateur) |
-| 401  | Non connecté                                                            |
-| 429  | Limite de requêtes Mistral atteinte : « Réessaie dans une minute »        |
-| 502  | Mistral ou le serveur MCP indisponible (le front propose le formulaire) |
+| Code    | Cas                                                                                                            |
+| ------- | -------------------------------------------------------------------------------------------------------------- |
+| 400     | `messages` absent ou invalide (rôle, texte vide, trop long, trop de messages, ne finit pas par l'utilisateur) |
+| 400     | À la voix : pas de l'audio, plusieurs fichiers, plus de 10 Mo, `messages` illisible ou qui finit par l'utilisateur |
+| 401     | Non connecté                                                                                                   |
+| 4xx/5xx | Panne de l'assistant : voir le tableau ci-dessous                                                              |
+
+En cas de panne, la réponse contient aussi `reason`, la cause, pour savoir d'où vient le problème. Le détail technique (code HTTP d'OpenRouter, adresse du serveur MCP) est dans les logs du serveur (Render → Logs, ligne `Erreur assistant IA`).
+
+| `reason`    | Code | Cause                                                                            |
+| ----------- | ---- | -------------------------------------------------------------------------------- |
+| `mcp`       | 502  | Serveur MCP injoignable : `MCP_URL` fausse, serveur arrêté ou en veille (Render) |
+| `llmLimit`  | 429  | Trop de requêtes (OpenRouter ou fournisseur du modèle) : réessayer dans une minute |
+| `llmCredit` | 502  | Crédit OpenRouter épuisé (ou limite de la clé atteinte)                          |
+| `llmKey`    | 502  | Clé `OPEN_ROUTER_API_KEY` refusée                                                |
+| `llm`       | 502  | OpenRouter injoignable ou en erreur                                              |
+| `config`    | 500  | `OPEN_ROUTER_API_KEY` ou `MCP_URL` absent du `.env`                              |
+| `unknown`   | 502  | Autre panne                                                                      |
+
+### POST /ai/cover-image
+
+Dessine une photo de couverture avec un modèle d'images d'OpenRouter (`modules/coverImage.js`, modèle `OPEN_ROUTER_IMAGE_MODEL`, `google/gemini-nano-banana-2.1` par défaut). L'app l'appelle quand l'assistant a demandé une image (`cover`). Elle enregistre l'image dans un fichier, puis l'envoie avec `POST /events` comme une photo de la galerie.
+
+Choix du modèle (15/12/2026, même description pour 3 modèles) : Nano Banana 2.1 (~9 s, ~0,04 $, la plus fidèle), Flux 3 klein (~7 s, ~0,01 $, moins fidèle), Seedream 5.5 (~18 s, 5,7 Mo : trop lourde).
+
+La demande au modèle contient la description, le titre et le type (nom lisible : « apéro »), et interdit tout texte dans l'image. Format paysage 3:2.
+
+**Body (JSON)**
+
+| Champ         | Type   | Obligatoire | Description                                   |
+| ------------- | ------ | ----------- | --------------------------------------------- |
+| `description` | String | oui         | L'image à dessiner, 3 à 500 caractères       |
+| `title`       | String | non         | Le nom de l'event, 100 caractères max         |
+| `type`        | String | non         | Son type (`apero`, ou un type libre), 100 max |
+
+```json
+{ "description": "Des amis qui trinquent sur une terrasse au coucher du soleil", "title": "Apéro à Lyon", "type": "apero" }
+```
+
+**Réponse 200** (environ 9 s, image JPEG d'environ 1 Mo, encodée en base64)
+
+```json
+{ "result": true, "image": { "mimeType": "image/jpeg", "base64": "/9j/4AAQSkZJRg..." } }
+```
+
+**Erreurs** : 401 (non connecté), 400 (« Décris l'image (500 caractères au maximum). »), et les pannes d'OpenRouter du tableau ci-dessus (`llmLimit`, `llmCredit`, `llmKey`, `llm`, `config`), plus `image` (502) : le modèle n'a pas renvoyé d'image.
 
 ---
 

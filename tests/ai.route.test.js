@@ -1,7 +1,8 @@
-// Assistant IA : POST /ai/event-assistant
-// La route vérifie l'utilisateur et la conversation, puis appelle modules/eventAssistant.
-// Ce module (Claude + serveur MCP) est remplacé par un faux : il a ses propres tests.
+// Assistant vocal : POST /ai/event-assistant (en texte JSON, ou à la voix en multipart)
+// Les routes vérifient l'utilisateur et ce qu'il envoie, puis appellent les modules.
+// Ces modules (OpenRouter + serveur MCP) sont remplacés par des faux : ils ont leurs propres tests.
 jest.mock('../modules/eventAssistant');
+jest.mock('../modules/coverImage');
 
 const request = require('supertest');
 const {
@@ -14,6 +15,7 @@ const {
 assertTestDatabase();
 const app = require('../app');
 const { runEventAssistant } = require('../modules/eventAssistant');
+const { generateCover } = require('../modules/coverImage');
 
 beforeEach(async () => {
   await clearDatabase();
@@ -28,29 +30,38 @@ const conversation = [{ role: 'user', content: 'Je veux organiser un apéro' }];
 describe('POST /ai/event-assistant', () => {
   it('renvoie la réponse de l’assistant, avec le token de l’utilisateur', async () => {
     const { auth } = await createLoggedUser('token-ai');
-    runEventAssistant.mockResolvedValue({ reply: 'Super ! Quel nom ?', draft: null, onMap: null });
+    runEventAssistant.mockResolvedValue({
+      reply: 'Super ! Quel nom ?',
+      draft: null,
+      missing: null,
+    });
+    const form = { title: 'Apéro' };
 
-    const res = await ask({ messages: conversation }, auth);
+    const res = await ask({ messages: conversation, form }, auth);
 
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({
       result: true,
       reply: 'Super ! Quel nom ?',
       draft: null,
-      onMap: null,
+      missing: null,
     });
-    expect(runEventAssistant).toHaveBeenCalledWith({ token: 'token-ai', messages: conversation });
+    expect(runEventAssistant).toHaveBeenCalledWith({
+      token: 'token-ai',
+      messages: conversation,
+      form,
+    });
   });
 
-  it('renvoie le brouillon vérifié pour la carte récapitulative', async () => {
+  it('renvoie le brouillon et les champs qui manquent, pour remplir le formulaire', async () => {
     const { auth } = await createLoggedUser('token-ai');
     const draft = { title: 'Apéro', format: 'inPerson', place: 'Chez moi' };
-    runEventAssistant.mockResolvedValue({ reply: 'Vérifie la carte', draft, onMap: false });
+    runEventAssistant.mockResolvedValue({ reply: 'Quel type ?', draft, missing: ['type'] });
 
     const res = await ask({ messages: conversation }, auth);
 
     expect(res.body.draft).toEqual(draft);
-    expect(res.body.onMap).toBe(false);
+    expect(res.body.missing).toEqual(['type']);
   });
 
   it('refuse un utilisateur non connecté (401)', async () => {
@@ -82,27 +93,205 @@ describe('POST /ai/event-assistant', () => {
     expect(runEventAssistant).not.toHaveBeenCalled();
   });
 
-  it('répond 502 quand l’assistant est indisponible (Mistral ou serveur MCP)', async () => {
+  // Chaque cause de panne a son code et son message, pour savoir d'où vient le problème
+  it.each([
+    ['mcp', 502, 'Serveur MCP injoignable'],
+    ['llmLimit', 429, 'trop de demandes'],
+    ['llmCredit', 502, 'crédit OpenRouter épuisé'],
+    ['llmKey', 502, 'OPEN_ROUTER_API_KEY'],
+    ['llm', 502, 'ne répond pas'],
+    ['config', 500, 'mal configuré'],
+  ])('panne « %s » → %i avec un message clair', async (reason, status, text) => {
     const { auth } = await createLoggedUser('token-ai');
-    runEventAssistant.mockRejectedValue(new Error('fetch failed'));
+    runEventAssistant.mockRejectedValue(Object.assign(new Error('détail technique'), { reason }));
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = await ask({ messages: conversation }, auth);
+
+    expect(res.statusCode).toBe(status);
+    expect(res.body).toMatchObject({ result: false, reason });
+    expect(res.body.error).toContain(text);
+  });
+
+  it('panne inconnue → 502 « indisponible »', async () => {
+    const { auth } = await createLoggedUser('token-ai');
+    runEventAssistant.mockRejectedValue(new Error('bug'));
     jest.spyOn(console, 'error').mockImplementation(() => {});
 
     const res = await ask({ messages: conversation }, auth);
 
     expect(res.statusCode).toBe(502);
+    expect(res.body).toMatchObject({ reason: 'unknown' });
     expect(res.body.error).toContain('indisponible');
   });
+});
 
-  it('répond 429 quand la limite de requêtes Mistral est atteinte', async () => {
+describe('POST /ai/event-assistant à la voix (multipart)', () => {
+  const recording = { buffer: Buffer.from('faux audio'), options: 'voix.m4a' };
+  const before = [
+    { role: 'user', content: 'Un apéro' },
+    { role: 'assistant', content: 'Quel jour ?' },
+  ];
+  const speak = (auth, file, fields = {}) => {
+    const req = request(app).post('/ai/event-assistant').set(auth);
+    for (const [name, value] of Object.entries(fields)) req.field(name, value);
+    return file ? req.attach('audio', file.buffer, file.options) : req;
+  };
+
+  it('passe l’enregistrement, la conversation d’avant et le formulaire, et renvoie ce qui a été entendu', async () => {
+    const { auth } = await createLoggedUser('token-ai');
+    runEventAssistant.mockResolvedValue({
+      heard: 'Samedi à 20h',
+      reply: 'Public ou privé ?',
+      draft: null,
+      missing: ['visibility'],
+    });
+
+    const res = await speak(auth, recording, {
+      messages: JSON.stringify(before),
+      form: JSON.stringify({ title: 'Apéro' }),
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({
+      result: true,
+      heard: 'Samedi à 20h',
+      reply: 'Public ou privé ?',
+      draft: null,
+      missing: ['visibility'],
+    });
+    const call = runEventAssistant.mock.calls[0][0];
+    expect(call).toMatchObject({ token: 'token-ai', messages: before, form: { title: 'Apéro' } });
+    expect(call.audio.name).toBe('voix.m4a');
+  });
+
+  it('premier message : la conversation d’avant peut être vide', async () => {
+    const { auth } = await createLoggedUser('token-ai');
+    runEventAssistant.mockResolvedValue({ heard: 'Un apéro', reply: 'Quel jour ?' });
+
+    const res = await speak(auth, recording, { messages: '[]' });
+
+    expect(res.statusCode).toBe(200);
+    expect(runEventAssistant.mock.calls[0][0]).toMatchObject({ messages: [], form: {} });
+  });
+
+  it('refuse un utilisateur non connecté (401)', async () => {
+    const res = await speak({}, recording);
+
+    expect(res.statusCode).toBe(401);
+    expect(runEventAssistant).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['un fichier qui n’est pas de l’audio', { buffer: Buffer.from('x'), options: 'photo.jpg' }, {}],
+    ['une conversation illisible', null, { messages: 'pas du json' }],
+    [
+      'une conversation qui finit par l’utilisateur',
+      null,
+      { messages: JSON.stringify([before[0]]) },
+    ],
+  ])('refuse %s (400)', async (_, file, fields) => {
+    const { auth } = await createLoggedUser('token-ai');
+
+    const res = await speak(auth, file ?? recording, fields);
+
+    expect(res.statusCode).toBe(400);
+    expect(runEventAssistant).not.toHaveBeenCalled();
+  });
+
+  it('panne d’OpenRouter pendant la transcription → le message clair de la cause', async () => {
     const { auth } = await createLoggedUser('token-ai');
     runEventAssistant.mockRejectedValue(
-      Object.assign(new Error('Mistral HTTP 429'), { status: 429 }),
+      Object.assign(new Error('HTTP 402'), { reason: 'llmCredit' }),
     );
     jest.spyOn(console, 'error').mockImplementation(() => {});
 
-    const res = await ask({ messages: conversation }, auth);
+    const res = await speak(auth, recording, { messages: '[]' });
 
-    expect(res.statusCode).toBe(429);
-    expect(res.body.error).toContain('Réessaie dans une minute');
+    expect(res.statusCode).toBe(502);
+    expect(res.body).toMatchObject({ result: false, reason: 'llmCredit' });
+  });
+});
+
+describe('POST /ai/event-assistant : photo demandée', () => {
+  it('renvoie cover, la description de l’image à dessiner', async () => {
+    const { auth } = await createLoggedUser('token-ai');
+    runEventAssistant.mockResolvedValue({
+      reply: 'Je dessine ta photo…',
+      draft: null,
+      missing: null,
+      cover: 'Une table de raclette',
+    });
+
+    const res = await ask({ messages: conversation, form: { hasPhoto: false } }, auth);
+
+    expect(res.body).toEqual({
+      result: true,
+      reply: 'Je dessine ta photo…',
+      draft: null,
+      missing: null,
+      cover: 'Une table de raclette',
+    });
+  });
+});
+
+describe('POST /ai/cover-image', () => {
+  const draw = (body, auth = {}) => request(app).post('/ai/cover-image').set(auth).send(body);
+  const image = { mimeType: 'image/jpeg', base64: 'AAAA' };
+
+  it('renvoie l’image dessinée à partir de la description et de l’événement', async () => {
+    const { auth } = await createLoggedUser('token-ai');
+    generateCover.mockResolvedValue(image);
+
+    const res = await draw(
+      { description: '  Une table de raclette  ', title: 'Raclette', type: 'apero' },
+      auth,
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ result: true, image });
+    expect(generateCover).toHaveBeenCalledWith({
+      description: 'Une table de raclette',
+      title: 'Raclette',
+      type: 'apero',
+    });
+  });
+
+  it('refuse un utilisateur non connecté (401)', async () => {
+    const res = await draw({ description: 'Une table de raclette' });
+
+    expect(res.statusCode).toBe(401);
+    expect(generateCover).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['sans description', {}],
+    ['description trop courte', { description: 'ab' }],
+    ['description trop longue', { description: 'a'.repeat(501) }],
+    ['titre qui n’est pas du texte', { description: 'Une fête', title: 42 }],
+    ['type trop long', { description: 'Une fête', type: 'a'.repeat(101) }],
+  ])('refuse une demande invalide (%s) → 400', async (_case, body) => {
+    const { auth } = await createLoggedUser('token-ai');
+
+    const res = await draw(body, auth);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toBe('Décris l’image (500 caractères au maximum).');
+    expect(generateCover).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['image', 502, 'L’image n’a pas pu être dessinée. Réessaie, ou choisis une photo.'],
+    ['llmCredit', 502, 'IA : crédit OpenRouter épuisé. Ajoute du crédit sur openrouter.ai.'],
+    ['llmLimit', 429, 'IA : trop de demandes. Réessaie dans une minute.'],
+  ])('panne (%s) → %i et un message clair', async (reason, status, error) => {
+    const { auth } = await createLoggedUser('token-ai');
+    generateCover.mockRejectedValue(Object.assign(new Error('détail'), { reason }));
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = await draw({ description: 'Une table de raclette' }, auth);
+
+    expect(res.statusCode).toBe(status);
+    expect(res.body).toEqual({ result: false, error, reason });
   });
 });
