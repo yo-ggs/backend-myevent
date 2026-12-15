@@ -706,7 +706,9 @@ Le front garde la conversation (texte seulement) et la renvoie **en entier** à 
 
 **Protégée** : oui (`Authorization: Bearer <token>`)
 
-**Variables d'environnement** : `MISTRAL_API_KEY` (clé créée sur console.mistral.ai), `MCP_URL` (ex. `http://localhost:3001/mcp`), `MISTRAL_MODEL` (facultatif, `mistral-small-latest` par défaut).
+**Variables d'environnement** : `MISTRAL_API_KEY` (clé créée sur console.mistral.ai), `MCP_URL` (ex. `http://localhost:3001/mcp`), `MISTRAL_MODEL` (facultatif, `ministral-14b-latest` par défaut : avec l'offre gratuite de Mistral, c'est l'un des seuls modèles autorisés, à 2 requêtes par minute).
+
+Le gras et les titres markdown sont retirés de `reply` : l'app affiche du texte brut.
 
 **Body** (JSON)
 
@@ -753,6 +755,7 @@ Le premier et le dernier message sont ceux de l'utilisateur.
 | ---- | ----------------------------------------------------------------------- |
 | 400  | `messages` absent ou invalide (rôle, texte vide, trop long, trop de messages, ne finit pas par l'utilisateur) |
 | 401  | Non connecté                                                            |
+| 429  | Limite de requêtes Mistral atteinte : « Réessaie dans une minute »        |
 | 502  | Mistral ou le serveur MCP indisponible (le front propose le formulaire) |
 
 ---
