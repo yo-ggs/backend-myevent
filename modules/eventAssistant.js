@@ -117,7 +117,7 @@ const APP_RULES = [
   "S'il refuse, ou si hasPhoto est true (photo choisie à la main), ne propose plus de photo.",
   '',
   'Quand il ne manque plus rien, que le lieu est choisi et que la photo est réglée, réponds seulement :',
-  '« C’est prêt ! Appuie sur Créer un événement pour inviter des participants. »',
+  '« C’est prêt ! Appuie sur Créer un événement pour envoyer tes invitations. »',
   "Tu ne crées jamais l'événement et tu ne dis jamais que tu le crées.",
   'Tes réponses sont lues à voix haute : texte simple, sans markdown, sans liste et sans emoji.',
 ].join('\n');
