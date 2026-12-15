@@ -829,7 +829,7 @@ La demande au modèle contient la description, le titre et le type (nom lisible 
 
 ### POST /ai/speech
 
-Lit une phrase de l'assistant avec une voix de synthèse naturelle (`modules/voice.js`, route `/api/v1/audio/speech` d'OpenRouter). L'app affiche la réponse de l'IA tout de suite, puis la lit avec ce fichier. Si la voix échoue, l'app se rabat sur la voix du téléphone (`expo-speech`). L'accueil (« Donne-moi le nom, la date, l'heure et le lieu de ton event ! ») est un fichier de l'app, généré une fois avec la même voix : il ne passe pas par cette route.
+Lit une phrase de l'assistant avec une voix de synthèse naturelle (`modules/voice.js`, route `/api/v1/audio/speech` d'OpenRouter). L'app affiche la réponse de l'IA tout de suite, puis la lit avec ce fichier. Si la voix échoue, l'app se rabat sur la voix du téléphone (`expo-speech`). L'accueil (« Hello ! Donne-moi le nom, la date, l'heure et le lieu de ton event ! ») est un fichier de l'app, généré une fois avec la même voix : il ne passe pas par cette route.
 
 Choix de la voix (15/12/2026, après écoute de 7 voix françaises) : **Voxtral TTS 3 de Mistral, voix `fr_marie_neutral`** (~1,2 s, ~0,001 $ par phrase). Les autres essais : Microsoft MAI-Voice 2.1 Flash (Harper, Soleil, Marc, ~0,6 s), ElevenLabs Flash 2.5 (Sarah, ~1,4 s), Fish Audio S2.1 (gratuit, ~1 s). Pour changer sans toucher au code : `OPEN_ROUTER_VOICE_MODEL` et `OPEN_ROUTER_VOICE` (la liste des voix d'un modèle : `GET https://openrouter.ai/api/v1/audio/speech/models/{auteur}/{modele}`).
 

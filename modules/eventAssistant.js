@@ -70,7 +70,7 @@ const APP_RULES = [
   'Ces règles priment sur le scénario ci-dessus : pas de preview_event, pas de récapitulatif,',
   "pas de demande de confirmation. L'utilisateur voit le formulaire se remplir sous ses yeux.",
   "Les messages de l'utilisateur sont des transcriptions de sa voix : il peut y avoir des fautes.",
-  "À l'ouverture, l'app a déjà demandé : « Donne-moi le nom, la date, l'heure et le lieu de ton event ! »",
+  "À l'ouverture, l'app a déjà demandé : « Hello ! Donne-moi le nom, la date, l'heure et le lieu de ton event ! »",
   '',
   'Ordre des questions, une seule chose par question :',
   '1. Après sa première réponse, si description est vide dans le formulaire, demande une seule fois',
