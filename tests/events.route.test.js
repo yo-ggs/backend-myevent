@@ -77,6 +77,37 @@ describe('POST /events', () => {
     expect(organiser).toMatchObject({ role: 'organiser', status: 'accepted' });
   });
 
+  it('description facultative : enregistrée sans les espaces autour, absente si vide', async () => {
+    const { auth } = await createLoggedUser();
+
+    const res = await request(app)
+      .post('/events')
+      .set(auth)
+      .send({ ...newEventBody, description: '  Chacun apporte un plat.  ' });
+    const sansDescription = await request(app)
+      .post('/events')
+      .set(auth)
+      .send({ ...newEventBody, description: '   ' });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.body.event.description).toBe('Chacun apporte un plat.');
+    expect(sansDescription.statusCode).toBe(201);
+    expect(sansDescription.body.event.description).toBeUndefined();
+  });
+
+  it('refuse une description de plus de 1000 caractères (400)', async () => {
+    const { auth } = await createLoggedUser();
+
+    const res = await request(app)
+      .post('/events')
+      .set(auth)
+      .send({ ...newEventBody, description: 'a'.repeat(1001) });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toBe('La description ne doit pas dépasser 1000 caractères.');
+    expect(await Event.countDocuments()).toBe(0);
+  });
+
   it('refuse un event sur place sans adresse (400)', async () => {
     const { auth } = await createLoggedUser();
     const { address, ...sansAdresse } = newEventBody;

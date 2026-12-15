@@ -29,6 +29,9 @@ const CUSTOM_TYPE_MAX = 30;
 // Lieu en texte libre (« Chez moi ») : 100 caractères maximum
 const PLACE_MAX = 100;
 
+// Description (facultative) : 1000 caractères maximum
+const DESCRIPTION_MAX = 1000;
+
 // Vrai si c'est un texte non vide
 const isFilled = (value) => typeof value === 'string' && value.trim() !== '';
 
@@ -40,6 +43,7 @@ router.post('/', requireAuth('Tu dois être connecté pour créer un événement
   // place : lieu en texte libre (« Chez moi »), sans coordonnées
   const { title, date, type, format, address, place, onlineUrl, visibility, showGuestList } =
     req.body ?? {};
+  const { description } = req.body ?? {}; // facultative
 
   // Le formulaire avec une photo peut envoyer 'true' ou 'false' en texte.
   if (
@@ -64,6 +68,16 @@ router.post('/', requireAuth('Tu dois être connecté pour créer un événement
     return res.status(400).json({
       result: false,
       error: `Le nom ne doit pas dépasser ${TITLE_MAX} caractères.`,
+    });
+  }
+
+  if (
+    description !== undefined &&
+    (typeof description !== 'string' || description.length > DESCRIPTION_MAX)
+  ) {
+    return res.status(400).json({
+      result: false,
+      error: `La description ne doit pas dépasser ${DESCRIPTION_MAX} caractères.`,
     });
   }
 
@@ -141,6 +155,7 @@ router.post('/', requireAuth('Tu dois être connecté pour créer un événement
     // 4. Enregistrer l’événement avec son créateur et son token d’invitation.
     event = await Event.create({
       title: title.trim(),
+      ...(isFilled(description) && { description: description.trim() }),
       date: new Date(date),
       type,
       type: type.trim(),
