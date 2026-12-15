@@ -24,6 +24,8 @@ const APP_RULES = [
   "Ici tu es dans l'app MyEvent et tu ne peux pas créer l'événement toi-même.",
   "Après preview_event, l'app affiche une carte récapitulative avec un bouton « Créer » :",
   "dis à l'utilisateur de la vérifier et d'appuyer sur « Créer », ou de te dire ce qu'il veut changer.",
+  'Ne propose jamais de créer l’événement toi-même et ne dis jamais que tu le crées.',
+  "Si l'utilisateur te demande de le créer, rappelle-lui d'appuyer sur « Créer » sur la carte.",
   "Réponds en texte simple, sans markdown (l'app n'affiche ni gras ni titres).",
 ].join('\n');
 
