@@ -14,7 +14,7 @@ const User = require('../models/users');
 const cloudinary = require('../config/cloudinary');
 const deleteCloudinaryMedia = require('../modules/deleteCloudinaryMedia');
 const Publication = require('../models/publications');
-const { getEventAccess, MANAGER_ROLES } = require('../modules/eventAccess');
+const { getEventAccess, canSeeGuests, MANAGER_ROLES } = require('../modules/eventAccess');
 const Message = require('../models/messages');
 const geocodeAddress = require('../modules/geocode');
 
@@ -305,8 +305,7 @@ router.get('/:id/participants', requireAuth(), async (req, res) => {
     // - organiser, coorganiser (rôle accepté) : toujours
     // - les autres : seulement s'ils participent (accepted) et si l'organisateur l'a laissée visible
     const me = await Participant.findOne({ event: event._id, user: user._id });
-    const isManager = me?.status === 'accepted' && MANAGER_ROLES.includes(me.role);
-    if (!me || (!isManager && (me.status !== 'accepted' || !event.showGuestList))) {
+    if (!canSeeGuests(me, event.showGuestList)) {
       return res.status(403).json({
         result: false,
         error: "Tu n'as pas accès à la liste des invités de cet événement.",
@@ -1046,8 +1045,7 @@ router.get('/:id', async (req, res) => {
 
     // Les gestionnaires voient toujours la liste. Les autres : seulement s'ils participent (accepted)
     // et si l'organisateur ne l'a pas cachée. Sinon null (l'app affiche « Participe pour voir… »).
-    const canSeeGuests = isManager || (myStatus === 'accepted' && event.showGuestList);
-    const participants = canSeeGuests ? accepted : null;
+    const participants = canSeeGuests(access.participation, event.showGuestList) ? accepted : null;
 
     const lastPublication = await Publication.findOne({ event: event._id })
       .sort({ createdAt: -1 })

@@ -6,6 +6,11 @@ const Participant = require('../models/participants');
 // Rôles qui gèrent l'event : modifier, publier, voir la liste des invités même masquée
 const MANAGER_ROLES = ['organiser', 'coorganiser'];
 
+function canSeeGuests(participation, showGuestList) {
+  return participation?.status === 'accepted' &&
+    (MANAGER_ROLES.includes(participation.role) || !!showGuestList);
+}
+
 /**
  * Vérifie qu'un utilisateur (ou un visiteur non connecté, user = null) peut voir un event.
  * - event public : visible par tous
@@ -45,4 +50,4 @@ async function getEventAccess(eventId, user) {
   };
 }
 
-module.exports = { getEventAccess, MANAGER_ROLES };
+module.exports = { getEventAccess, canSeeGuests, MANAGER_ROLES };
