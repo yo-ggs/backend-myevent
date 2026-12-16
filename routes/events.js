@@ -17,6 +17,7 @@ const Publication = require('../models/publications');
 const { getEventAccess, canSeeGuests, MANAGER_ROLES } = require('../modules/eventAccess');
 const Message = require('../models/messages');
 const geocodeAddress = require('../modules/geocode');
+const accentPattern = require('../modules/accentPattern');
 
 const router = express.Router();
 
@@ -955,7 +956,8 @@ router.get('/explore', async (req, res) => {
 
     const filters = { $or: visibleEvents, date: { $gt: new Date() }, $and: [] };
     if (q?.trim()) {
-      const match = { $regex: escapeExploreSearch(q.trim()), $options: 'i' };
+      // sans tenir compte des accents ni des majuscules : « soiree electro » trouve « Soirée électro »
+      const match = { $regex: accentPattern(q.trim()), $options: 'i' };
       filters.$and.push({ $or: [{ title: match }, { type: { ...match, $nin: TYPES } }] });
     }
     // Types : l'un des types choisis ; « autre » = tout type qui n'est pas dans la liste
