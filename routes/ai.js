@@ -1,6 +1,6 @@
 const express = require('express');
 
-const getUserFromHeaders = require('../modules/auth');
+const requireAuth = require('../middlewares/requireAuth');
 const { runEventAssistant } = require('../modules/eventAssistant');
 const { generateCover } = require('../modules/coverImage');
 const { speak } = require('../modules/voice');
@@ -98,16 +98,9 @@ function parseJson(text, fallback) {
 // - à la voix : multipart avec audio (l'enregistrement), messages et form (en texte JSON).
 //   messages est alors la conversation d'avant ; le backend transcrit l'audio et l'ajoute.
 //   Un seul envoi au lieu de deux : la transcription et la connexion au serveur MCP vont en même temps.
-router.post('/event-assistant', async (req, res) => {
-  const user = await getUserFromHeaders(req.headers);
+const requireAiUser = requireAuth('Tu dois être connecté pour utiliser l’organisateur IA.');
 
-  if (!user) {
-    return res.status(401).json({
-      result: false,
-      error: 'Tu dois être connecté pour utiliser l’organisateur IA.',
-    });
-  }
-
+router.post('/event-assistant', requireAiUser, async (req, res) => {
   const audio = req.files?.audio;
   const messages = audio ? parseJson(req.body?.messages, []) : req.body?.messages;
   const form = audio ? parseJson(req.body?.form, {}) : req.body?.form;
@@ -134,7 +127,7 @@ router.post('/event-assistant', async (req, res) => {
   try {
     // Le token de l'utilisateur part au serveur MCP, qui le renvoie au backend pour chaque action
     const { heard, reply, draft, missing, cover } = await runEventAssistant({
-      token: user.token,
+      token: req.user.token,
       messages,
       form,
       audio,
@@ -152,16 +145,7 @@ const isText = (value, min, max) =>
 // POST /ai/cover-image : { description, title, type } → la photo de couverture dessinée par l'IA.
 // Demandée par l'assistant (« Décris-moi l'image »). Le front l'enregistre comme une photo de la
 // galerie, puis l'envoie avec POST /events. Environ 9 s et 0,04 $ par image.
-router.post('/cover-image', async (req, res) => {
-  const user = await getUserFromHeaders(req.headers);
-
-  if (!user) {
-    return res.status(401).json({
-      result: false,
-      error: 'Tu dois être connecté pour utiliser l’organisateur IA.',
-    });
-  }
-
+router.post('/cover-image', requireAiUser, async (req, res) => {
   const { description, title, type } = req.body ?? {};
   if (
     !isText(description, 3, 500) ||
@@ -187,16 +171,7 @@ const MAX_SPEECH_LENGTH = 300;
 
 // POST /ai/speech : { text } → la phrase lue par la voix de l'organisateur IA (MP3 en base64).
 // Le front affiche la réponse tout de suite, puis la lit avec ce fichier. ~1,2 s, ~0,001 $.
-router.post('/speech', async (req, res) => {
-  const user = await getUserFromHeaders(req.headers);
-
-  if (!user) {
-    return res.status(401).json({
-      result: false,
-      error: 'Tu dois être connecté pour utiliser l’organisateur IA.',
-    });
-  }
-
+router.post('/speech', requireAiUser, async (req, res) => {
   const { text } = req.body ?? {};
   if (!isText(text, 1, MAX_SPEECH_LENGTH)) {
     return res.status(400).json({
