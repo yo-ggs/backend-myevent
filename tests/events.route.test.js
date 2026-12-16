@@ -610,8 +610,25 @@ describe('POST /events', () => {
       expect(res.statusCode).toBe(401);
     });
 
-    it.each(['accepted', 'declined', 'invited'])(
-      'liste visible (showGuestList) : un guest %s voit tous les participants avec leur statut',
+    it('liste visible (showGuestList) : un guest qui participe voit tous les participants avec leur statut', async () => {
+      const { event } = await createEventWithOrganiser();
+      await Event.updateOne({ _id: event._id }, { showGuestList: true });
+      const { user: guest, auth } = await createLoggedUser('guest-accepted');
+      await Participant.create({ event: event._id, user: guest._id, role: 'guest', status: 'accepted' });
+      const { user: other } = await createLoggedUser('guest-invited');
+      await Participant.create({ event: event._id, user: other._id, role: 'guest', status: 'invited' });
+
+      const res = await request(app).get(`/events/${event._id}/participants`).set(auth);
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body.participants).toHaveLength(3);
+      expect(res.body.participants.map((p) => p.status).sort()).toEqual(
+        ['accepted', 'accepted', 'invited'],
+      );
+    });
+
+    it.each(['declined', 'invited'])(
+      'liste visible (showGuestList) : un guest %s (ne participe pas) est refusé (403)',
       async (status) => {
         const { event } = await createEventWithOrganiser();
         await Event.updateOne({ _id: event._id }, { showGuestList: true });
@@ -620,11 +637,8 @@ describe('POST /events', () => {
 
         const res = await request(app).get(`/events/${event._id}/participants`).set(auth);
 
-        expect(res.statusCode).toBe(200);
-        expect(res.body.participants).toHaveLength(2);
-        expect(res.body.participants.map((p) => p.status).sort()).toEqual(
-          ['accepted', status].sort(),
-        );
+        expect(res.statusCode).toBe(403);
+        expect(res.body.result).toBe(false);
       },
     );
 

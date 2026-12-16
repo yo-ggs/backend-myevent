@@ -202,6 +202,34 @@ describe('POST /users/resend-email', () => {
     );
   });
 
+  it("adresse corrigée : remplace l'e-mail du compte et envoie le lien à la nouvelle adresse", async () => {
+    const { user, auth } = await createLoggedUser();
+
+    const res = await request(app)
+      .post('/users/resend-email')
+      .set(auth)
+      .send({ email: '  Corrigee@Test.fr ' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.email).toBe('corrigee@test.fr');
+    const updated = await User.findById(user._id);
+    expect(updated.email).toBe('corrigee@test.fr');
+    expect(sendEmail).toHaveBeenCalledWith('corrigee@test.fr', expect.any(String), expect.any(String));
+  });
+
+  it('adresse corrigée déjà utilisée (409) ou mal formée (400) : rien ne change', async () => {
+    const { user, auth } = await createLoggedUser();
+    await User.create({ firstname: 'A', lastname: 'B', email: 'prise@test.fr', token: 'autre' });
+
+    const taken = await request(app).post('/users/resend-email').set(auth).send({ email: 'prise@test.fr' });
+    const invalid = await request(app).post('/users/resend-email').set(auth).send({ email: 'pas-un-mail' });
+
+    expect(taken.statusCode).toBe(409);
+    expect(invalid.statusCode).toBe(400);
+    expect((await User.findById(user._id)).email).toBe(user.email);
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
   it('refuse un utilisateur non connecté (401)', async () => {
     const res = await request(app).post('/users/resend-email');
     expect(res.statusCode).toBe(401);
