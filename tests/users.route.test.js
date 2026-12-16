@@ -117,11 +117,46 @@ describe('POST /users/signup', () => {
     expect(res.body.result).toBe(false);
   });
 
-  it('refuse un email déjà utilisé (409)', async () => {
+  it('refuse un email déjà utilisé par un compte validé (409)', async () => {
     await request(app).post('/users/signup').send(newUser);
+    await User.updateOne({ email: newUser.email }, { isVerified: true });
     const res = await request(app).post('/users/signup').send(newUser);
     expect(res.statusCode).toBe(409);
     expect(res.body.result).toBe(false);
+  });
+
+  it('adresse prise par un compte jamais validé : il est supprimé (avec sa photo) et le nouveau est créé', async () => {
+    const old = await User.create({
+      ...newUser,
+      firstname: 'Jean',
+      isVerified: false,
+      avatar: { url: 'https://res.cloudinary.com/demo/old.jpg', publicId: 'myevent/old' },
+    });
+    cloudinary.uploader.destroy.mockClear();
+
+    const res = await request(app).post('/users/signup').send(newUser);
+
+    expect(res.statusCode).toBe(201);
+    expect(await User.findById(old._id)).toBeNull();
+    const users = await User.find({ email: newUser.email });
+    expect(users).toHaveLength(1);
+    expect(users[0].firstname).toBe('Alice');
+    expect(cloudinary.uploader.destroy).toHaveBeenCalledWith('myevent/old');
+  });
+
+  it('un compte non validé expire dans 24 h (supprimé par MongoDB, index TTL)', async () => {
+    const before = Date.now();
+    await request(app).post('/users/signup').send(newUser);
+
+    const user = await User.findOne({ email: newUser.email });
+    const in24h = before + 24 * 60 * 60 * 1000;
+    expect(user.expiresAt.getTime()).toBeGreaterThanOrEqual(in24h);
+    expect(user.expiresAt.getTime()).toBeLessThan(in24h + 60 * 1000);
+    // l'index TTL existe bien sur expiresAt
+    const indexes = await User.collection.indexes();
+    expect(indexes).toContainEqual(
+      expect.objectContaining({ key: { expiresAt: 1 }, expireAfterSeconds: 0 }),
+    );
   });
 
   it("l'e-mail de validation est mis en forme, avec un bouton « Valider mon adresse e-mail »", async () => {
@@ -153,6 +188,7 @@ describe('GET /users/verify/:token', () => {
     const user = await User.findOne({ email: newUser.email });
     expect(user.isVerified).toBe(true);
     expect(user.verificationToken).toBeUndefined();
+    expect(user.expiresAt).toBeUndefined(); // compte validé : plus de suppression automatique
   });
 
   it('refuse un token inconnu (400)', async () => {
@@ -187,6 +223,8 @@ describe('POST /users/resend-email', () => {
     const updated = await User.findById(user._id);
     expect(updated.verificationToken).toEqual(expect.any(String));
     expect(updated.verificationToken).not.toBe('ancien-token');
+    // encore 24 h pour valider : le délai de suppression automatique repart
+    expect(updated.expiresAt.getTime()).toBeGreaterThan(Date.now() + 23 * 60 * 60 * 1000);
     expect(sendEmail).toHaveBeenCalledWith(
       user.email,
       expect.any(String),
@@ -704,6 +742,7 @@ describe('GET /users/search', () => {
       firstname,
       lastname,
       email: `${lastname.toLowerCase()}@test.fr`,
+      isVerified: true,
     });
 
   beforeEach(async () => {
@@ -763,6 +802,11 @@ describe('GET /users/search', () => {
   it('renvoie 10 résultats au maximum', async () => {
     await Promise.all(Array.from({ length: 12 }, (_, i) => add('Zoé', `Nom${i}`)));
     expect((await search('z')).body.users).toHaveLength(10);
+  });
+
+  it('ne renvoie pas les comptes non validés', async () => {
+    await User.create({ firstname: 'Bobby', lastname: 'Faute', email: 'bobby@test.com' });
+    expect(names(await search('bob'))).toEqual(['Bob Martin']);
   });
 
   it('ne plante pas sur les caractères spéciaux', async () => {
