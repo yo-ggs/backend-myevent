@@ -18,6 +18,10 @@ const requireAuth = require('../middlewares/requireAuth');
 
 const router = express.Router();
 
+// Un compte non validé est supprimé au bout de 24 h (champ expiresAt du modèle)
+const UNVERIFIED_LIFETIME = 24 * 60 * 60 * 1000;
+const unverifiedExpiry = () => new Date(Date.now() + UNVERIFIED_LIFETIME);
+
 // requireAuth exclut le hash du compte transmis à la route.
 async function verifyPassword(userId, password) {
   const account = await User.findById(userId).select('password');
@@ -38,12 +42,18 @@ router.post('/signup', async (req, res) => {
   }
   //verif si email deja utilisé
   const existingEmail = await User.findOne({ email });
-  if (existingEmail) {
+  if (existingEmail?.isVerified) {
     //409 permet d'informer que le compte entre en conflit car email existe déjà
     return res.status(409).json({
       result: false,
       error: 'Cet email est déjà utilisé.',
     });
+  }
+  // Adresse prise par un compte jamais validé (ex. quelqu'un s'est trompé d'adresse) :
+  // personne ne peut s'y connecter, on le supprime pour laisser l'adresse à ce nouveau compte
+  if (existingEmail) {
+    await User.deleteOne({ _id: existingEmail._id });
+    await deleteCloudinaryMedia(existingEmail.avatar?.publicId ? [existingEmail.avatar] : []);
   }
   //hasher le mdp+genere le token
   const hash = bcrypt.hashSync(password, 10);
@@ -73,6 +83,7 @@ router.post('/signup', async (req, res) => {
     token,
     verificationToken,
     avatar,
+    expiresAt: unverifiedExpiry(), // supprimé dans 24 h s'il n'est pas validé
   });
   await newUser.save();
   //envoie l'e-mail avec le lien de validation
@@ -82,7 +93,7 @@ router.post('/signup', async (req, res) => {
     'Confirme ton adresse e-mail',
     emailLayout(
       'Confirme ton adresse e-mail',
-      'Bienvenue sur MyEvent ! Valide ton adresse pour activer ton compte.',
+      'Bienvenue sur MyEvent ! Valide ton adresse dans les 24 h pour activer ton compte.',
       'Valider mon adresse e-mail',
       link,
     ),
@@ -117,6 +128,7 @@ router.get('/verify/:token', async (req, res) => {
   //valide le compte et supprime le token pour qu'il ne serve qu'une fois
   user.isVerified = true;
   user.verificationToken = undefined;
+  user.expiresAt = undefined; // compte validé : il n'est plus supprimé automatiquement
   await user.save();
 
   return res.send(
@@ -148,8 +160,9 @@ router.post('/resend-email', requireAuth(), async (req, res) => {
     user.email = newEmail;
   }
 
-  //nouveau token : l'ancien lien ne fonctionne plus
+  //nouveau token : l'ancien lien ne fonctionne plus, et encore 24 h pour valider
   user.verificationToken = uid2(32);
+  user.expiresAt = unverifiedExpiry();
   await user.save();
   const link = `${process.env.BACKEND_URL}/users/verify/${user.verificationToken}`;
   const { error: emailError } = await sendEmail(
@@ -157,7 +170,7 @@ router.post('/resend-email', requireAuth(), async (req, res) => {
     'Confirme ton adresse e-mail',
     emailLayout(
       'Confirme ton adresse e-mail',
-      'Bienvenue sur MyEvent ! Valide ton adresse pour activer ton compte.',
+      'Bienvenue sur MyEvent ! Valide ton adresse dans les 24 h pour activer ton compte.',
       'Valider mon adresse e-mail',
       link,
     ),
@@ -650,6 +663,7 @@ router.get('/search', requireAuth(), async (req, res) => {
   const words = q.split(/\s+/);
   const users = await User.find({
     _id: { $ne: user._id }, // ne pas se trouver soi-même
+    isVerified: true, // un compte non validé n'est pas invitable (mauvaise adresse, supprimé sous 24 h)
     $and: words.map((w) => ({
       $or: [{ firstname: startOfWord(w) }, { lastname: startOfWord(w) }],
     })),

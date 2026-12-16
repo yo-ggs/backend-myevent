@@ -70,7 +70,7 @@ URL de base en local : `http://localhost:3000`
 
 Crée un compte. Le mot de passe est hashé avant d'être enregistré et un token de connexion est généré. Si une photo est envoyée, elle est stockée sur Cloudinary comme avatar.
 
-Un `verificationToken` est aussi généré, puis un e-mail contenant le lien de validation (`BACKEND_URL/users/verify/<verificationToken>`) est envoyé avec l'API de Brevo, depuis l'adresse Gmail du projet (`GMAIL_USER`). Le compte est créé avec `isVerified: false`. Si l'envoi de l'e-mail échoue, l'erreur est loggée côté serveur, mais l'inscription réussit quand même.
+Un `verificationToken` est aussi généré, puis un e-mail contenant le lien de validation (`BACKEND_URL/users/verify/<verificationToken>`) est envoyé avec l'API de Brevo, depuis l'adresse Gmail du projet (`GMAIL_USER`). Le compte est créé avec `isVerified: false` et `expiresAt` (dans 24 h) : sans validation, MongoDB le supprime tout seul à cette date (index TTL). Si l'adresse appartient déjà à un compte **jamais validé** (quelqu'un s'est trompé d'adresse), ce compte est supprimé (avec sa photo sur Cloudinary) et le nouveau est créé. Si l'envoi de l'e-mail échoue, l'erreur est loggée côté serveur, mais l'inscription réussit quand même.
 
 **Body** (`multipart/form-data`, ou JSON / form-urlencoded si aucune photo n'est envoyée)
 
@@ -105,13 +105,13 @@ Un `verificationToken` est aussi généré, puis un e-mail contenant le lien de 
 | Code | Body                                                                 | Cas                                                     |
 | ---- | -------------------------------------------------------------------- | ------------------------------------------------------- |
 | 400  | `{ "result": false, "error": "Tous les champs sont obligatoires." }` | `firstname`, `lastname`, `email` ou `password` manquant |
-| 409  | `{ "result": false, "error": "Cet email est déjà utilisé." }`        | Email déjà utilisé                                      |
+| 409  | `{ "result": false, "error": "Cet email est déjà utilisé." }`        | Email déjà utilisé par un compte validé                 |
 
 > L'e-mail part de l'adresse Gmail du projet, via Brevo, et peut être envoyé à n'importe quelle adresse (300 envois par jour avec l'offre gratuite). Sans nom de domaine à nous, il peut arriver dans les spams. En local, `BACKEND_URL` doit contenir l'IP du Mac et non `localhost`, sinon le lien ne s'ouvre pas sur le téléphone.
 
 ### GET /users/verify/:token
 
-Valide l'adresse e-mail. C'est la route ouverte par le lien reçu par e-mail : elle passe `isVerified` à `true` et supprime le `verificationToken`, ce qui rend le lien à usage unique.
+Valide l'adresse e-mail. C'est la route ouverte par le lien reçu par e-mail : elle passe `isVerified` à `true` et supprime le `verificationToken`, ce qui rend le lien à usage unique, et `expiresAt` : le compte n'est plus supprimé automatiquement.
 
 **Protégée** : non
 
@@ -128,7 +128,7 @@ Valide l'adresse e-mail. C'est la route ouverte par le lien reçu par e-mail : e
 
 ### POST /users/resend-email
 
-Renvoie l'e-mail de validation (bouton « Renvoyer l'email » de l'écran 01b2). Un nouveau `verificationToken` est généré : il remplace l'ancien, donc le lien du premier e-mail ne fonctionne plus.
+Renvoie l'e-mail de validation (bouton « Renvoyer l'email » de l'écran 01b2). Un nouveau `verificationToken` est généré : il remplace l'ancien, donc le lien du premier e-mail ne fonctionne plus. Le délai de suppression (`expiresAt`) repart pour 24 h.
 
 **Protégée** : oui (`Authorization: Bearer <token>`, le token de connexion renvoyé par le signup)
 
@@ -347,7 +347,7 @@ Pas encore géré : les likes de commentaires, `readBy` des messages et `invited
 
 ### GET /users/search
 
-Cherche des users par prénom ou nom (écran 04c « Inviter »). Dès la 1ʳᵉ lettre, chaque mot tapé doit être le **début** du prénom ou du nom (« bob ma » trouve Bob Martin, « pierre » trouve Jean-Pierre). Les accents et la casse sont ignorés. Le user connecté n'apparaît jamais. Résultats triés par prénom puis nom, **10 au maximum**.
+Cherche des users par prénom ou nom (écran 04c « Inviter »). Dès la 1ʳᵉ lettre, chaque mot tapé doit être le **début** du prénom ou du nom (« bob ma » trouve Bob Martin, « pierre » trouve Jean-Pierre). Les accents et la casse sont ignorés. Le user connecté n'apparaît jamais, ni les comptes non validés (`isVerified: false`). Résultats triés par prénom puis nom, **10 au maximum**.
 
 **Protégée** : oui (`Authorization: Bearer <token>`)
 

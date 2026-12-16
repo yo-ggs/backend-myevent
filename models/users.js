@@ -34,6 +34,10 @@ const userSchema = mongoose.Schema({
 
   verificationToken: String,
 
+  // Compte pas encore validé : MongoDB le supprime tout seul à cette date (index TTL plus bas).
+  // Fixée à l'inscription (24 h), retirée quand l'adresse est validée.
+  expiresAt: Date,
+
   onboardingDone: {
     type: Boolean,
     default: false,
@@ -63,6 +67,10 @@ const userSchema = mongoose.Schema({
   resetPasswordToken: String,
   resetPasswordExpires: Date,
 });
+
+// Index TTL : MongoDB supprime le document dès que expiresAt est passé (vérifié environ chaque minute).
+// Les comptes validés n'ont pas de expiresAt : ils ne sont jamais supprimés.
+userSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 // Création du modèle
 const User = mongoose.model('users', userSchema);
