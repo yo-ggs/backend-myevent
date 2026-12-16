@@ -127,12 +127,27 @@ router.get('/verify/:token', async (req, res) => {
   );
 });
 
-/* Renvoyer l'e-mail de validation (nouveau token) */
+/* Renvoyer l'e-mail de validation (nouveau token).
+   Body facultatif { email } : l'adresse corrigée sur l'écran « Vérifiez vos e-mails ».
+   Le compte n'est pas encore validé : on peut remplacer l'adresse directement. */
 router.post('/resend-email', requireAuth(), async (req, res) => {
   const user = req.user;
   if (user.isVerified) {
     return res.status(400).json({ result: false, error: 'Adresse e-mail déjà validée.' });
   }
+
+  // même format que le champ email du modèle : minuscules, sans espaces
+  const newEmail = req.body?.email?.trim().toLowerCase();
+  if (newEmail && newEmail !== user.email) {
+    if (!/^\S+@\S+\.\S+$/.test(newEmail)) {
+      return res.status(400).json({ result: false, error: 'Adresse e-mail invalide.' });
+    }
+    if (await User.findOne({ email: newEmail })) {
+      return res.status(409).json({ result: false, error: 'Cet email est déjà utilisé.' });
+    }
+    user.email = newEmail;
+  }
+
   //nouveau token : l'ancien lien ne fonctionne plus
   user.verificationToken = uid2(32);
   await user.save();
@@ -151,7 +166,7 @@ router.post('/resend-email', requireAuth(), async (req, res) => {
     console.error('Erreur renvoi e-mail de vérification :', emailError);
     return res.status(500).json({ result: false, error: "L'e-mail n'a pas pu être envoyé." });
   }
-  return res.json({ result: true });
+  return res.json({ result: true, email: user.email });
 });
 
 /* Se connecter */

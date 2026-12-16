@@ -132,12 +132,12 @@ Renvoie l'e-mail de validation (bouton « Renvoyer l'email » de l'écran 01b2).
 
 **Protégée** : oui (`Authorization: Bearer <token>`, le token de connexion renvoyé par le signup)
 
-**Body** : aucun
+**Body** (facultatif) : `{ "email": "nouvelle@adresse.fr" }`, l'adresse corrigée dans le champ de l'écran. Le compte n'est pas encore validé : si elle est différente, elle remplace directement l'adresse du compte, et le lien part à cette nouvelle adresse.
 
-**Réponse 200**
+**Réponse 200** (`email` : l'adresse qui a reçu le lien)
 
 ```json
-{ "result": true }
+{ "result": true, "email": "nouvelle@adresse.fr" }
 ```
 
 **Erreurs**
@@ -145,6 +145,8 @@ Renvoie l'e-mail de validation (bouton « Renvoyer l'email » de l'écran 01b2).
 | Code | Body                                                               | Cas                                                                                                |
 | ---- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
 | 400  | `{ "result": false, "error": "Adresse e-mail déjà validée." }`     | Le compte est déjà validé                                                                          |
+| 400  | `{ "result": false, "error": "Adresse e-mail invalide." }`         | Adresse corrigée mal formée                                                                        |
+| 409  | `{ "result": false, "error": "Cet email est déjà utilisé." }`      | Adresse corrigée déjà prise par un autre compte                                                    |
 | 401  | `{ "result": false, "error": "Non connecté." }`                    | Header `Authorization` absent ou token invalide                                                    |
 | 500  | `{ "result": false, "error": "L'e-mail n'a pas pu être envoyé." }` | Brevo a refusé l'envoi, par exemple mauvaise `BREVO_API_KEY` (détail dans les logs du serveur) |
 
@@ -617,7 +619,11 @@ Les ids en double, l'inviteur lui-même et les users introuvables sont ignorés.
 
 ### GET /events/:eventId/participants
 
-Liste les participants d'un event, avec leur rôle et leur statut (écran 04c : afficher « Invité » pour les personnes déjà invitées). Réservée à l'`organiser` et aux `coorganiser` de l'event, dont la ligne `participants` est en `status: "accepted"`.
+Liste les participants d'un event, avec leur rôle et leur statut (écran 04c : afficher « Invité » pour les personnes déjà invitées). Ouverte à l'`organiser` et aux `coorganiser` de l'event (ligne `participants` en `status: "accepted"`), et aux invités qui **participent** (`status: "accepted"`) si l'organisateur a laissé la liste visible (`showGuestList`). Un invité `invited` ou `declined` reçoit 403.
+
+Même règle pour le champ `participants` de `GET /events/:eventId` : `null` pour qui ne participe pas (l'app affiche « Participe à l'événement pour voir la liste des invités. »), `participantsCount` reste envoyé.
+
+Passer à « Je ne participe pas » (`PUT /events/:eventId/participation` avec `declined`) ou quitter l'event (`DELETE /events/:eventId/participation`) retire aussi les votes du user à tous les sondages de l'event.
 
 **Protégée** : oui (`Authorization: Bearer <token>`)
 

@@ -286,3 +286,46 @@ describe('PUT /publications/:id/vote', () => {
     expect(invalide.statusCode).toBe(404);
   });
 });
+
+describe('Ne plus participer retire mes votes', () => {
+  // Sondage de l'organisateur où l'invité a voté, et un autre votant qui garde son vote
+  async function votedPoll() {
+    const { event, organiserAuth } = await setup();
+    const { user: guest, auth } = await addParticipant(event, 'token-guest');
+    const { user: other, auth: otherAuth } = await addParticipant(event, 'token-other');
+    const created = await publishPoll(event, organiserAuth, {
+      question: 'On mange quoi ?',
+      options: options('Pizza', 'Sushi'),
+    });
+    const publication = created.body.publication;
+    const [pizza] = publication.poll.options;
+    await vote(publication, auth, [pizza._id]);
+    await vote(publication, otherAuth, [pizza._id]);
+    return { event, publication, guest, auth, other };
+  }
+
+  const votesOf = async (publication) =>
+    (await Publication.findById(publication._id)).poll.options[0].votes.map(String);
+
+  it('« Je ne participe pas » (declined) : mon vote est retiré, celui des autres reste', async () => {
+    const { event, publication, guest, auth, other } = await votedPoll();
+
+    const res = await request(app)
+      .put(`/events/${event._id}/participation`)
+      .set(auth)
+      .send({ status: 'declined' });
+
+    expect(res.statusCode).toBe(200);
+    expect(await votesOf(publication)).toEqual([String(other._id)]);
+    expect(await votesOf(publication)).not.toContain(String(guest._id));
+  });
+
+  it("quitter l'event : mon vote est retiré", async () => {
+    const { event, publication, auth, other } = await votedPoll();
+
+    const res = await request(app).delete(`/events/${event._id}/participation`).set(auth);
+
+    expect(res.statusCode).toBe(200);
+    expect(await votesOf(publication)).toEqual([String(other._id)]);
+  });
+});

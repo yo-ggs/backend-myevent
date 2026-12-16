@@ -32,6 +32,14 @@ const PLACE_MAX = 100;
 // Description (facultative) : 1000 caractères maximum
 const DESCRIPTION_MAX = 1000;
 
+// Retire les votes d'un user à tous les sondages d'un event (il ne participe plus)
+const removeMyVotes = (eventId, userId, session = null) =>
+  Publication.updateMany(
+    { event: eventId, kind: 'poll' },
+    { $pull: { 'poll.options.$[].votes': userId } },
+    { session },
+  );
+
 // Vrai si c'est un texte non vide
 const isFilled = (value) => typeof value === 'string' && value.trim() !== '';
 
@@ -295,10 +303,10 @@ router.get('/:id/participants', requireAuth(), async (req, res) => {
 
     // Qui peut voir la liste (écran « Les invités » et écran Inviter) :
     // - organiser, coorganiser (rôle accepté) : toujours
-    // - les autres participants, quel que soit leur statut : seulement si l'organisateur l'a laissée visible
+    // - les autres : seulement s'ils participent (accepted) et si l'organisateur l'a laissée visible
     const me = await Participant.findOne({ event: event._id, user: user._id });
     const isManager = me?.status === 'accepted' && MANAGER_ROLES.includes(me.role);
-    if (!me || (!isManager && !event.showGuestList)) {
+    if (!me || (!isManager && (me.status !== 'accepted' || !event.showGuestList))) {
       return res.status(403).json({
         result: false,
         error: "Tu n'as pas accès à la liste des invités de cet événement.",
@@ -791,6 +799,11 @@ router.put('/:id/participation', requireAuth('Tu dois être connecté pour répo
       participant.status = status;
       await participant.save({ session });
 
+      // Je ne participe plus : mes votes aux sondages de l'event sont retirés
+      if (status === 'declined') {
+        await removeMyVotes(id, user._id, session);
+      }
+
       if (status === 'accepted') {
         // Récupérer les organisateurs de l’événement et exclure l’expéditeur.
         const recipients = await Participant.distinct('user', {
@@ -1031,8 +1044,10 @@ router.get('/:id', async (req, res) => {
       .select('user role')
       .populate('user', 'firstname lastname avatar');
 
-    // La liste est masquée aux invités si l'organisateur l'a cachée ; les gestionnaires la voient toujours
-    const participants = event.showGuestList || isManager ? accepted : null;
+    // Les gestionnaires voient toujours la liste. Les autres : seulement s'ils participent (accepted)
+    // et si l'organisateur ne l'a pas cachée. Sinon null (l'app affiche « Participe pour voir… »).
+    const canSeeGuests = isManager || (myStatus === 'accepted' && event.showGuestList);
+    const participants = canSeeGuests ? accepted : null;
 
     const lastPublication = await Publication.findOne({ event: event._id })
       .sort({ createdAt: -1 })
@@ -1280,6 +1295,8 @@ router.delete('/:id/participation', requireAuth('Tu dois être connecté pour qu
 
     // Un coorganisateur qui part : sa demande « devenir organisateur » en attente tombe avec sa ligne
     await Participant.deleteOne({ _id: participation._id });
+    // Ses votes aux sondages partent aussi
+    await removeMyVotes(event._id, user._id);
     return res.json({ result: true });
   } catch (error) {
     console.error('Erreur quitter événement', error.message);

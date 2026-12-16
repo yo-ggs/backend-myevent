@@ -116,16 +116,39 @@ describe('GET /events/:id', () => {
 
   it('showGuestList = true : renvoie uniquement les participants acceptés, avec leur nom', async () => {
     const { event } = await createEvent({ showGuestList: true });
-    await addParticipant(event, 'token-a', 'guest', 'accepted');
+    const { auth } = await addParticipant(event, 'token-a', 'guest', 'accepted');
     await addParticipant(event, 'token-b', 'guest', 'invited');
     await addParticipant(event, 'token-c', 'guest', 'declined');
 
-    const res = await request(app).get(`/events/${event._id}`);
+    const res = await request(app).get(`/events/${event._id}`).set(auth);
 
     expect(res.statusCode).toBe(200);
     expect(res.body.participants).toHaveLength(2); // organisateur + token-a
     expect(res.body.participantsCount).toBe(2);
     expect(res.body.participants[0].user).toMatchObject({ firstname: 'Test', lastname: 'User' });
+  });
+
+  it.each(['invited', 'declined'])(
+    'showGuestList = true : liste masquée pour un invité %s (il doit participer), compteur gardé',
+    async (status) => {
+      const { event } = await createEvent({ showGuestList: true });
+      const { auth } = await addParticipant(event, `token-${status}`, 'guest', status);
+
+      const res = await request(app).get(`/events/${event._id}`).set(auth);
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body.participants).toBeNull();
+      expect(res.body.participantsCount).toBe(1); // l'organisateur
+    },
+  );
+
+  it('showGuestList = true : liste masquée pour un visiteur non connecté (event public)', async () => {
+    const { event } = await createEvent({ showGuestList: true });
+
+    const res = await request(app).get(`/events/${event._id}`);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.participants).toBeNull();
   });
 
   it('showGuestList = false : la liste est masquée pour un invité', async () => {
