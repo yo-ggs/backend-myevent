@@ -26,13 +26,15 @@ async function closeDatabase() {
 // Crée directement en base un utilisateur connecté et renvoie son token (JWT) et le header à envoyer.
 // Permet de tester les routes protégées sans dépendre des routes d'inscription / connexion.
 // label sert seulement à donner un email différent à chaque utilisateur.
-async function createLoggedUser(label = 'token-test') {
+// Compte validé par défaut : requireAuth refuse les comptes dont l'e-mail n'est pas validé.
+async function createLoggedUser(label = 'token-test', { isVerified = true } = {}) {
   const User = require('../../models/users');
   const createToken = require('../../modules/token');
   const user = await User.create({
     firstname: 'Test',
     lastname: 'User',
     email: `${label}@test.fr`,
+    isVerified,
   });
   const token = createToken(user);
   return { user, token, auth: { Authorization: `Bearer ${token}` } };

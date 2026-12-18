@@ -215,7 +215,7 @@ describe('GET /users/verify/:token', () => {
 
 describe('POST /users/resend-email', () => {
   it("génère un nouveau token qui remplace l'ancien et renvoie l'e-mail", async () => {
-    const { user, auth } = await createLoggedUser();
+    const { user, auth } = await createLoggedUser('token-test', { isVerified: false });
     user.verificationToken = 'ancien-token';
     await user.save();
 
@@ -244,7 +244,7 @@ describe('POST /users/resend-email', () => {
   });
 
   it("adresse corrigée : remplace l'e-mail du compte et envoie le lien à la nouvelle adresse", async () => {
-    const { user, auth } = await createLoggedUser();
+    const { user, auth } = await createLoggedUser('token-test', { isVerified: false });
 
     const res = await request(app)
       .post('/users/resend-email')
@@ -259,7 +259,7 @@ describe('POST /users/resend-email', () => {
   });
 
   it('adresse corrigée déjà utilisée (409) ou mal formée (400) : rien ne change', async () => {
-    const { user, auth } = await createLoggedUser();
+    const { user, auth } = await createLoggedUser('token-test', { isVerified: false });
     await User.create({ firstname: 'A', lastname: 'B', email: 'prise@test.fr' });
 
     const taken = await request(app).post('/users/resend-email').set(auth).send({ email: 'prise@test.fr' });
@@ -290,7 +290,7 @@ describe('POST /users/resend-email', () => {
   });
 
   it("renvoie 500 si l'e-mail ne part pas", async () => {
-    const { auth } = await createLoggedUser();
+    const { auth } = await createLoggedUser('token-test', { isVerified: false });
     sendEmail.mockResolvedValueOnce({
       data: null,
       error: { message: 'Resend indisponible' },
@@ -304,9 +304,34 @@ describe('POST /users/resend-email', () => {
   });
 });
 
+describe('compte dont l’e-mail n’est pas encore validé', () => {
+  it('est refusé (403) sur les routes protégées', async () => {
+    const { auth } = await createLoggedUser('non-valide', { isVerified: false });
+
+    const res = await request(app)
+      .post('/events')
+      .set(auth)
+      .send({ name: 'Apéro', type: 'apero', date: new Date(Date.now() + 86400000) });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toEqual({ result: false, error: 'Valide ton adresse e-mail pour continuer.' });
+  });
+
+  it('garde l’accès aux routes appelées pendant la validation de l’e-mail', async () => {
+    const { auth } = await createLoggedUser('non-valide', { isVerified: false });
+
+    expect((await request(app).get('/users/me').set(auth)).statusCode).toBe(200);
+    // l'app lit les notifications toutes les 5 s dès l'inscription ; les modifier reste refusé
+    expect((await request(app).get('/notifications').set(auth)).statusCode).toBe(200);
+    expect((await request(app).patch('/notifications/read-all').set(auth)).statusCode).toBe(403);
+    expect((await request(app).post('/users/resend-email').set(auth)).statusCode).toBe(200);
+    expect((await request(app).post('/users/signout').set(auth)).statusCode).toBe(200);
+  });
+});
+
 describe('GET /users/me', () => {
   it('renvoie le user connecté avec isVerified', async () => {
-    const { user, auth } = await createLoggedUser();
+    const { user, auth } = await createLoggedUser('token-test', { isVerified: false });
 
     const res = await request(app).get('/users/me').set(auth);
 

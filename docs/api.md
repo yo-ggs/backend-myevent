@@ -9,16 +9,17 @@ URL de base en local : `http://localhost:3000`
 - Les réponses sont en JSON et contiennent toujours `result` (`true` ou `false`).
 - En cas d'erreur : `{ result: false, error: "message" }` avec un code HTTP adapté.
 - Routes protégées : envoyer le header `Authorization: Bearer <token>`. Le token est un **JWT** renvoyé par `signup` et `signin`, valable **30 jours** (`modules/token.js`). Après 30 jours, une déconnexion ou un mot de passe oublié changé, il est refusé (401) : l'app déconnecte alors l'appareil.
+- Adresse e-mail non validée : le token renvoyé par `signup` sert seulement à l'écran « Validation e-mail ». Les routes protégées répondent **403** `{ "result": false, "error": "Valide ton adresse e-mail pour continuer." }`, sauf `GET /users/me`, `POST /users/resend-email`, `POST /users/signout` et `GET /notifications` (`middlewares/requireAuth.js`, option `allowUnverified`).
 
-| Code | Signification                                                     |
-| ---- | ----------------------------------------------------------------- |
-| 200  | OK                                                                |
-| 201  | Ressource créée                                                   |
-| 400  | Requête invalide (champ manquant, mauvais format…)                |
-| 401  | Non connecté ou token invalide                                    |
-| 403  | Connecté, mais pas le droit (ex. un `guest` qui modifie un event) |
-| 404  | Ressource introuvable                                             |
-| 500  | Erreur serveur                                                    |
+| Code | Signification                                                                                     |
+| ---- | ------------------------------------------------------------------------------------------------- |
+| 200  | OK                                                                                                |
+| 201  | Ressource créée                                                                                   |
+| 400  | Requête invalide (champ manquant, mauvais format…)                                                |
+| 401  | Non connecté ou token invalide                                                                    |
+| 403  | Connecté, mais pas le droit (ex. un `guest` qui modifie un event, ou un e-mail pas encore validé) |
+| 404  | Ressource introuvable                                                                             |
+| 500  | Erreur serveur                                                                                    |
 
 ## Sommaire
 

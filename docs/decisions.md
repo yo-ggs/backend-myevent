@@ -88,6 +88,12 @@ Les choix qui ne sont pas évidents en lisant le code, et pourquoi on les a fait
   - côté app, une réponse 401 du polling des notifications déconnecte l'appareil et affiche « Session expirée » ;
   - pas de « refresh token » : après 30 jours, il faut se reconnecter.
 
+## Routes protégées réservées aux adresses e-mail validées
+
+- **Contexte** : `signup` renvoie déjà un token, pour que l'écran « Validation e-mail » puisse suivre `isVerified`. La connexion refusait bien un compte non validé, mais `requireAuth` ne regardait pas `isVerified` : avec le token de l'inscription, une adresse fausse pouvait utiliser toute l'API pendant 24 h.
+- **Décision** : `requireAuth` répond **403** « Valide ton adresse e-mail pour continuer. » à un compte non validé. L'option `{ allowUnverified: true }` laisse passer les seules routes utiles avant la validation : `GET /users/me`, `POST /users/resend-email`, `POST /users/signout` et `GET /notifications` (l'app la lit toutes les 5 s dès l'inscription, elle est vide pour ce compte).
+- **Conséquence** : `createLoggedUser` (tests) crée un compte validé par défaut ; `createLoggedUser(label, { isVerified: false })` pour tester un compte non validé. Le front n'a rien à changer : l'écran de validation n'appelle que ces routes.
+
 ## Yarn uniquement (pas npm)
 
 - **Contexte** : le dépôt contenait à la fois `yarn.lock` et `package-lock.json`. Le second n'était plus mis à jour : selon la commande utilisée, chacun n'installait pas les mêmes versions, et Render affichait l'avertissement « package-lock.json found ».
