@@ -5,7 +5,12 @@ const Participant = require('../models/participants');
 
 const router = express.Router();
 
-router.use(requireAuth());
+// La liste reste lisible avant la validation de l'e-mail : l'app la demande toutes les 5 s
+// dès l'inscription (elle est vide pour un compte non validé). Le reste exige un compte validé.
+const isList = (req) => req.method === 'GET' && req.path === '/';
+router.use((req, res, next) =>
+  requireAuth('Non connecté.', { allowUnverified: isList(req) })(req, res, next),
+);
 
 router.get('/', async (req, res) => {
   const recipient = req.user._id;

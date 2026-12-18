@@ -16,6 +16,9 @@ const sendEmail = require('../modules/sendEmail');
 const emailLayout = require('../modules/emailLayout');
 const accentPattern = require('../modules/accentPattern');
 const requireAuth = require('../middlewares/requireAuth');
+// Routes utilisées par l'écran « Vérifie ton e-mail », avant que l'adresse soit validée
+const NOT_LOGGED_IN = 'Non connecté.';
+const allowUnverified = { allowUnverified: true };
 const createToken = require('../modules/token');
 
 const router = express.Router();
@@ -142,7 +145,7 @@ router.get('/verify/:token', async (req, res) => {
 /* Renvoyer l'e-mail de validation (nouveau token).
    Body facultatif { email } : l'adresse corrigée sur l'écran « Vérifiez vos e-mails ».
    Le compte n'est pas encore validé : on peut remplacer l'adresse directement. */
-router.post('/resend-email', requireAuth(), async (req, res) => {
+router.post('/resend-email', requireAuth(NOT_LOGGED_IN, allowUnverified), async (req, res) => {
   const user = req.user;
   if (user.isVerified) {
     return res.status(400).json({ result: false, error: 'Adresse e-mail déjà validée.' });
@@ -233,7 +236,7 @@ router.post('/signin', async (req, res) => {
 });
 
 /* Se déconnecter : les tokens déjà donnés à ce compte ne marchent plus */
-router.post('/signout', requireAuth(), async (req, res) => {
+router.post('/signout', requireAuth(NOT_LOGGED_IN, allowUnverified), async (req, res) => {
   const user = req.user;
   // $inc ajoute 1 à la version : modules/auth.js refuse les tokens qui ont l'ancienne
   await User.updateOne({ _id: user._id }, { $inc: { tokenVersion: 1 } });
@@ -241,7 +244,7 @@ router.post('/signout', requireAuth(), async (req, res) => {
 });
 
 /* Infos du user connecté (utilisée par l'écran de validation pour savoir si isVerified est passé à true) */
-router.get('/me', requireAuth(), async (req, res) => {
+router.get('/me', requireAuth(NOT_LOGGED_IN, allowUnverified), async (req, res) => {
   const user = req.user;
   // Compteurs de l'écran Profil
   const created = await Participant.countDocuments({ user: user._id, role: 'organiser' });
