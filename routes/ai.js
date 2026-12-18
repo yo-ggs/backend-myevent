@@ -1,6 +1,7 @@
 const express = require('express');
 
 const requireAuth = require('../middlewares/requireAuth');
+const createToken = require('../modules/token');
 const { runEventAssistant } = require('../modules/eventAssistant');
 const { generateCover } = require('../modules/coverImage');
 const { speak } = require('../modules/voice');
@@ -125,9 +126,9 @@ router.post('/event-assistant', requireAiUser, async (req, res) => {
   }
 
   try {
-    // Le token de l'utilisateur part au serveur MCP, qui le renvoie au backend pour chaque action
+    // Un token de l'utilisateur part au serveur MCP, qui le renvoie au backend pour chaque action
     const { heard, reply, draft, missing, cover } = await runEventAssistant({
-      token: req.user.token,
+      token: createToken(req.user),
       messages,
       form,
       audio,

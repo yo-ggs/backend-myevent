@@ -15,6 +15,7 @@ const deleteCloudinaryMedia = require('../modules/deleteCloudinaryMedia');
 const sendEmail = require('../modules/sendEmail');
 const emailLayout = require('../modules/emailLayout');
 const requireAuth = require('../middlewares/requireAuth');
+const createToken = require('../modules/token');
 
 const router = express.Router();
 
@@ -55,9 +56,8 @@ router.post('/signup', async (req, res) => {
     await User.deleteOne({ _id: existingEmail._id });
     await deleteCloudinaryMedia(existingEmail.avatar?.publicId ? [existingEmail.avatar] : []);
   }
-  //hasher le mdp+genere le token
+  //hasher le mdp + token de validation de l'e-mail
   const hash = bcrypt.hashSync(password, 10);
-  const token = uid2(32);
   const verificationToken = uid2(32);
 
   //si une photo est envoyée : l'enregistrer en temporaire, l'envoyer puis suppr la copie locale
@@ -80,7 +80,6 @@ router.post('/signup', async (req, res) => {
     lastname,
     email,
     password: hash,
-    token,
     verificationToken,
     avatar,
     expiresAt: unverifiedExpiry(), // supprimé dans 24 h s'il n'est pas validé
@@ -111,7 +110,7 @@ router.post('/signup', async (req, res) => {
       email: newUser.email,
       avatar: newUser.avatar,
     },
-    token,
+    token: createToken(newUser), // token de connexion (JWT)
   });
 });
 
@@ -225,18 +224,18 @@ router.post('/signin', async (req, res) => {
         avatar: user.avatar,
         onboardingDone: user.onboardingDone, // le front décide : onboarding ou accueil
       },
-      token: user.token,
+      token: createToken(user), // nouveau token de connexion (JWT)
     });
   } catch (error) {
     return res.status(500).json({ result: false, error: 'Erreur serveur.' });
   }
 });
 
-/* Se déconnecter : un nouveau token remplace l'ancien, qui ne marche plus */
+/* Se déconnecter : les tokens déjà donnés à ce compte ne marchent plus */
 router.post('/signout', requireAuth(), async (req, res) => {
   const user = req.user;
-  // le nouveau token sera renvoyé à la prochaine connexion (signin)
-  await User.updateOne({ _id: user._id }, { token: uid2(32) });
+  // $inc ajoute 1 à la version : modules/auth.js refuse les tokens qui ont l'ancienne
+  await User.updateOne({ _id: user._id }, { $inc: { tokenVersion: 1 } });
   return res.json({ result: true });
 });
 
@@ -547,7 +546,7 @@ router.post('/reset-password/:token', async (req, res) => {
   }
 
   user.password = bcrypt.hashSync(password, 10); // même hash qu'à l'inscription
-  user.token = uid2(32); // déconnecte les sessions ouvertes
+  user.tokenVersion += 1; // déconnecte les sessions ouvertes
   // vide les 2 champs pour que le lien ne serve qu'une fois
   user.resetPasswordToken = undefined;
   user.resetPasswordExpires = undefined;

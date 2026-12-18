@@ -6,6 +6,7 @@ jest.mock('../modules/coverImage');
 jest.mock('../modules/voice');
 
 const request = require('supertest');
+const jwt = require('jsonwebtoken');
 const {
   assertTestDatabase,
   clearDatabase,
@@ -30,8 +31,8 @@ const ask = (body, auth = {}) => request(app).post('/ai/event-assistant').set(au
 const conversation = [{ role: 'user', content: 'Je veux organiser un apéro' }];
 
 describe('POST /ai/event-assistant', () => {
-  it('renvoie la réponse de l’assistant, avec le token de l’utilisateur', async () => {
-    const { auth } = await createLoggedUser('token-ai');
+  it('renvoie la réponse de l’assistant, avec un token de l’utilisateur', async () => {
+    const { user, auth } = await createLoggedUser('token-ai');
     runEventAssistant.mockResolvedValue({
       reply: 'Super ! Quel nom ?',
       draft: null,
@@ -49,10 +50,13 @@ describe('POST /ai/event-assistant', () => {
       missing: null,
     });
     expect(runEventAssistant).toHaveBeenCalledWith({
-      token: 'token-ai',
+      token: expect.any(String),
       messages: conversation,
       form,
     });
+    // le serveur MCP reçoit un token valide de cet utilisateur, qu'il renvoie au backend
+    const { token } = runEventAssistant.mock.calls[0][0];
+    expect(jwt.verify(token, process.env.JWT_SECRET).userId).toBe(user.id);
   });
 
   it('renvoie le brouillon et les champs qui manquent, pour remplir le formulaire', async () => {
@@ -163,7 +167,11 @@ describe('POST /ai/event-assistant à la voix (multipart)', () => {
       missing: ['visibility'],
     });
     const call = runEventAssistant.mock.calls[0][0];
-    expect(call).toMatchObject({ token: 'token-ai', messages: before, form: { title: 'Apéro' } });
+    expect(call).toMatchObject({
+      token: expect.any(String),
+      messages: before,
+      form: { title: 'Apéro' },
+    });
     expect(call.audio.name).toBe('voix.m4a');
   });
 

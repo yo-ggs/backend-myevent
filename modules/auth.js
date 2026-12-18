@@ -1,3 +1,5 @@
+// jsonwebtoken vérifie les tokens de connexion (JWT) créés par modules/token.js.
+const jwt = require('jsonwebtoken');
 // Importe le modèle Mongoose qui permet de chercher les utilisateurs en base.
 const User = require('../models/users');
 
@@ -18,13 +20,29 @@ async function getUserFromHeaders(headers) {
     return null;
   }
 
-  // match[1] contient uniquement le token, par exemple « abc123 ».
+  // match[1] contient uniquement le token, par exemple « eyJhbGci… ».
   const token = match[1];
 
-  // Cherche l'utilisateur qui possède ce token.
+  // Vérifie la signature et la date d'expiration du token.
+  // jwt.verify lance une erreur si le token est faux, modifié ou expiré : on renvoie alors null.
+  let payload;
+  try {
+    payload = jwt.verify(token, process.env.JWT_SECRET);
+  } catch {
+    return null;
+  }
+
+  // Cherche l'utilisateur du token : il a pu supprimer son compte depuis.
   // select('-password') exclut le champ password du résultat.
   // exec() lance la requête.
-  return User.findOne({ token }).select('-password').exec();
+  const user = await User.findById(payload.userId).select('-password').exec();
+
+  // Version différente : l'utilisateur s'est déconnecté depuis, ce token ne marche plus.
+  if (!user || user.tokenVersion !== payload.tokenVersion) {
+    return null;
+  }
+
+  return user;
 }
 
 // Permet d'importer cette fonction dans tes futures routes.

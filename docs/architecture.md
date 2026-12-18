@@ -40,7 +40,7 @@ backend-myevent/
 - **Format des réponses** : toujours un objet JSON avec un booléen `result`.
   - Succès : `{ result: true, ...données }`
   - Erreur : `{ result: false, error: "message lisible" }` avec le bon code HTTP (400, 401, 404, 500…)
-- **Authentification** : le front envoie le token de l'utilisateur dans le header `Authorization: Bearer <token>`. Dans une route :
+- **Authentification** : le front envoie le token de l'utilisateur (un JWT créé par `modules/token.js`) dans le header `Authorization: Bearer <token>`. `modules/auth.js` vérifie sa signature et sa date d'expiration, puis cherche l'utilisateur en base. Dans une route :
   ```js
   const getUserFromHeaders = require("../modules/auth");
 

@@ -43,10 +43,11 @@ const userSchema = mongoose.Schema({
     default: false,
   },
 
-  token: {
-    type: String,
-    unique: true,
-    sparse: true, // plusieurs users sans token ne déclenchent pas d'erreur de doublon
+  // Version du token de connexion (JWT, voir modules/token.js).
+  // Augmente à la déconnexion et au changement de mot de passe oublié : les anciens tokens sont refusés.
+  tokenVersion: {
+    type: Number,
+    default: 0,
   },
 
   createdAt: {
