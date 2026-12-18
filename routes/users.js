@@ -14,6 +14,7 @@ const cloudinary = require('../config/cloudinary');
 const deleteCloudinaryMedia = require('../modules/deleteCloudinaryMedia');
 const sendEmail = require('../modules/sendEmail');
 const emailLayout = require('../modules/emailLayout');
+const accentPattern = require('../modules/accentPattern');
 const requireAuth = require('../middlewares/requireAuth');
 
 const router = express.Router();
@@ -622,34 +623,10 @@ router.delete('/me', requireAuth(), async (req, res) => {
   return res.json({ result: true });
 });
 
-// Variantes de chaque lettre : « e » trouve aussi é, è, ê, ë
-const VARIANTS = {
-  a: 'aàâäáã',
-  c: 'cç',
-  e: 'eéèêë',
-  i: 'iîïíì',
-  o: 'oôöóò',
-  u: 'uùûüú',
-  y: 'yÿý',
-  n: 'nñ',
-};
-
 // Un mot tapé → une regex qui trouve un prénom ou un nom commençant par ce mot, avec ou sans accents.
 // (^|[\s'’-]) : début du champ, ou début d'un mot après un espace, une apostrophe ou un tiret (Jean-Pierre)
 function startOfWord(word) {
-  const pattern = word
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '') // « Béa » tapé → « Bea »
-    .toLowerCase()
-    .split('')
-    .map(
-      (ch) =>
-        VARIANTS[ch]
-          ? `[${VARIANTS[ch]}${VARIANTS[ch].toUpperCase()}]`
-          : ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), // « . » ou « ( » ne cassent pas la regex
-    )
-    .join('');
-  return new RegExp(`(^|[\\s'’-])${pattern}`, 'i');
+  return new RegExp(`(^|[\\s'’-])${accentPattern(word)}`, 'i');
 }
 
 /* Chercher des users par prénom ou nom (écran 04c « Inviter ») */

@@ -101,6 +101,25 @@ describe('GET /events/explore : plusieurs types et plusieurs villes', () => {
   });
 });
 
+describe('GET /events/explore : recherche par titre (q)', () => {
+  it('sans tenir compte des accents ni des majuscules, dans les deux sens', async () => {
+    await setup();
+    expect((await explore([['q', 'apero']])).titles).toEqual(['Apéro quais']);
+    expect((await explore([['q', 'APÉRO']])).titles).toEqual(['Apéro quais']);
+    expect((await explore([['q', 'mariage lea']])).titles).toEqual(['Mariage Léa']);
+    expect((await explore([['q', 'concért']])).titles).toEqual(['Concert jazz']);
+    // type personnalisé (hors liste) : trouvé aussi sans accent
+    expect((await explore([['q', 'bapteme']])).titles).toEqual(['Baptême Tom']);
+  });
+
+  it('ne plante pas sur les caractères spéciaux', async () => {
+    await setup();
+    const { res, titles } = await explore([['q', 'c++ (jazz']]);
+    expect(res.statusCode).toBe(200);
+    expect(titles).toEqual([]);
+  });
+});
+
 describe('GET /events/explore : plusieurs plages de dates', () => {
   const day = (n) => new Date(Date.now() + n * 24 * 3600 * 1000);
 
