@@ -62,7 +62,7 @@ afterAll(closeDatabase);
 
 describe('POST /users/forgot-password', () => {
   it('crée un token valable 1 h, différent du token de connexion', async () => {
-    const { user } = await createUser();
+    const { user, auth } = await createUser();
     const before = Date.now();
 
     const res = await askReset({ email: 'alice@test.fr' });
@@ -71,7 +71,7 @@ describe('POST /users/forgot-password', () => {
     expect(res.body).toEqual({ result: true });
     const inDb = await User.findById(user._id);
     expect(inDb.resetPasswordToken).toEqual(expect.any(String));
-    expect(inDb.resetPasswordToken).not.toBe(inDb.token);
+    expect(auth.Authorization).not.toContain(inDb.resetPasswordToken);
     const expires = inDb.resetPasswordExpires.getTime();
     expect(expires).toBeGreaterThanOrEqual(before + HOUR);
     expect(expires).toBeLessThanOrEqual(Date.now() + HOUR);

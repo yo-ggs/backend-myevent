@@ -776,7 +776,6 @@ async function createUsers() {
       city: pick(CITY_NAMES),
       isVerified: true,
       onboardingDone: true,
-      token: uid2(32),
       createdAt: new Date(Date.now() - rand(30, 365) * DAY),
     });
   }

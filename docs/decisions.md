@@ -75,6 +75,19 @@ Les choix qui ne sont pas évidents en lisant le code, et pourquoi on les a fait
   - Atlas doit accepter les connexions de Render (accès réseau `0.0.0.0/0`) ;
   - l'offre gratuite bloque les ports SMTP (25, 465, 587) : Nodemailer + Gmail ne marche plus. Les e-mails partent avec l'**API HTTP de Brevo** (gratuit, 300 e-mails par jour, pas besoin de nom de domaine, juste un expéditeur vérifié). Sans domaine à nous, les e-mails peuvent arriver dans les spams.
 
+## Token de connexion : JWT avec une version en base
+
+- **Contexte** : le token de connexion était une chaîne aléatoire (`uid2(32)`) enregistrée sur le user. Il n'expirait jamais, et chaque requête le cherchait en base. En cours, nous avons appris les JWT avec `jsonwebtoken`.
+- **Décision** : `signup` et `signin` renvoient un **JWT** signé avec `JWT_SECRET`, valable **30 jours** (`modules/token.js`). Il contient `userId` et `tokenVersion`. `modules/auth.js` le vérifie avec `jwt.verify`, puis cherche le user par son id.
+- **Pourquoi garder une recherche en base** :
+  - un compte supprimé ne doit plus avoir accès, même avec un JWT encore valable ;
+  - la déconnexion et le mot de passe oublié doivent couper les sessions tout de suite : ils ajoutent 1 à `tokenVersion`, et un token qui porte l'ancienne version est refusé. Un JWT seul resterait valable jusqu'à sa date d'expiration.
+- **Conséquence** :
+  - `JWT_SECRET` doit exister dans le `.env` de chacun et dans les variables d'environnement de Render **avant** la mise en ligne. Sans elle, `signin` répond 500, `signup` crée le compte mais répond 500, et toutes les routes protégées répondent 401 ;
+  - les anciens tokens (`uid2`) ne sont plus acceptés : tout le monde est déconnecté une fois après la mise en ligne ;
+  - côté app, une réponse 401 du polling des notifications déconnecte l'appareil et affiche « Session expirée » ;
+  - pas de « refresh token » : après 30 jours, il faut se reconnecter.
+
 ## Yarn uniquement (pas npm)
 
 - **Contexte** : le dépôt contenait à la fois `yarn.lock` et `package-lock.json`. Le second n'était plus mis à jour : selon la commande utilisée, chacun n'installait pas les mêmes versions, et Render affichait l'avertissement « package-lock.json found ».

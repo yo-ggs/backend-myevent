@@ -8,7 +8,7 @@ URL de base en local : `http://localhost:3000`
 
 - Les réponses sont en JSON et contiennent toujours `result` (`true` ou `false`).
 - En cas d'erreur : `{ result: false, error: "message" }` avec un code HTTP adapté.
-- Routes protégées : envoyer le header `Authorization: Bearer <token>` (le token est renvoyé à la connexion).
+- Routes protégées : envoyer le header `Authorization: Bearer <token>`. Le token est un **JWT** renvoyé par `signup` et `signin`, valable **30 jours** (`modules/token.js`). Après 30 jours, une déconnexion ou un mot de passe oublié changé, il est refusé (401) : l'app déconnecte alors l'appareil.
 
 | Code | Signification                                                     |
 | ---- | ----------------------------------------------------------------- |
@@ -29,7 +29,7 @@ URL de base en local : `http://localhost:3000`
 | POST | `/users/resend-email` | Renvoyer l'e-mail de validation (nouveau lien) | Oui | ✅ |
 | GET | `/users/me` | Infos du user connecté (`isVerified`, compteurs du Profil `stats`, `pendingEmail`) | Oui | ✅ |
 | POST | `/users/signin` | Se connecter | Non | ✅ |
-| POST | `/users/signout` | Se déconnecter (remplace le token) | Oui | ✅ |
+| POST | `/users/signout` | Se déconnecter (les tokens déjà donnés ne marchent plus) | Oui | ✅ |
 | POST | `/users/forgot-password` | Mot de passe oublié : envoie un lien valable 1 h | Non | ✅ |
 | GET | `/users/reset-password/:token` | Formulaire « nouveau mot de passe » (lien reçu par e-mail) | Non | ✅ |
 | POST | `/users/reset-password/:token` | Enregistrer le nouveau mot de passe (envoi du formulaire) | Non | ✅ |
@@ -388,7 +388,7 @@ L'e-mail, le mot de passe et le token ne sont jamais renvoyés.
 **Réponse 200**
 
 ```json
-{ "result": true, "token": "x8Gk2..." }
+{ "result": true, "token": "eyJhbGciOi..." }
 ```
 
 **Erreurs**
@@ -451,7 +451,7 @@ Envoi du formulaire. Vérifie à nouveau le token, hashe le nouveau mot de passe
 
 ### POST /users/signout
 
-Déconnexion : remplace le token du user par un nouveau. L'ancien token ne marche plus (toutes les routes protégées répondent 401 avec lui), même s'il a été copié ailleurs. Le nouveau token n'est pas renvoyé : le user le récupère à sa prochaine connexion (`POST /users/signin` renvoie toujours le token en base).
+Déconnexion : ajoute 1 au `tokenVersion` du user. Les tokens déjà donnés contiennent l'ancienne version : ils ne marchent plus (toutes les routes protégées répondent 401 avec eux), même s'ils ont été copiés ailleurs. `POST /users/signin` crée ensuite un nouveau token, avec la nouvelle version.
 
 **Protégée** : oui (`Authorization: Bearer <token>`)
 

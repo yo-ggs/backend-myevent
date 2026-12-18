@@ -2,6 +2,7 @@
 const request = require('supertest');
 const mongoose = require('mongoose');
 const bcrypt = require('bcrypt');
+const jwt = require('jsonwebtoken');
 const {
   assertTestDatabase,
   clearDatabase,
@@ -53,7 +54,9 @@ describe('POST /users/signup', () => {
 
     expect(res.statusCode).toBe(201);
     expect(res.body.result).toBe(true);
-    expect(res.body.token).toEqual(expect.any(String));
+    // le token est un JWT signé par le serveur, avec l'id du nouveau compte
+    const payload = jwt.verify(res.body.token, process.env.JWT_SECRET);
+    expect(payload.userId).toBe(res.body.user.id);
     expect(res.body.user).toMatchObject({
       firstname: 'Alice',
       lastname: 'Martin',
@@ -87,7 +90,7 @@ describe('POST /users/signup', () => {
     const user = await User.findOne({ email: newUser.email });
     expect(user.isVerified).toBe(false);
     expect(user.verificationToken).toEqual(expect.any(String));
-    expect(user.verificationToken).not.toBe(user.token); // différent du token de connexion
+    expect(user.verificationToken).not.toBe(res.body.token); // différent du token de connexion
 
     // e-mail envoyé à l'adresse du compte, avec le lien de validation dans le texte
     expect(sendEmail).toHaveBeenCalledWith(
@@ -257,7 +260,7 @@ describe('POST /users/resend-email', () => {
 
   it('adresse corrigée déjà utilisée (409) ou mal formée (400) : rien ne change', async () => {
     const { user, auth } = await createLoggedUser();
-    await User.create({ firstname: 'A', lastname: 'B', email: 'prise@test.fr', token: 'autre' });
+    await User.create({ firstname: 'A', lastname: 'B', email: 'prise@test.fr' });
 
     const taken = await request(app).post('/users/resend-email').set(auth).send({ email: 'prise@test.fr' });
     const invalid = await request(app).post('/users/resend-email').set(auth).send({ email: 'pas-un-mail' });
@@ -369,12 +372,11 @@ describe('POST /users/signin', () => {
       lastname: newUser.lastname,
       email: newUser.email,
       password: bcrypt.hashSync(newUser.password, 10),
-      token: 'token-signin-test',
       isVerified,
     });
 
   it("connecte l'utilisateur vérifié et renvoie le user et son token", async () => {
-    await createUser(true);
+    const user = await createUser(true);
 
     const res = await request(app)
       .post('/users/signin')
@@ -382,7 +384,13 @@ describe('POST /users/signin', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body.result).toBe(true);
-    expect(res.body.token).toBe('token-signin-test');
+    // le token est un JWT signé par le serveur, avec l'id du compte
+    expect(jwt.verify(res.body.token, process.env.JWT_SECRET).userId).toBe(user.id);
+    // et il donne accès aux routes protégées
+    const me = await request(app)
+      .get('/users/me')
+      .set({ Authorization: `Bearer ${res.body.token}` });
+    expect(me.statusCode).toBe(200);
     expect(res.body.user.email).toBe(newUser.email);
     expect(res.body.user.password).toBeUndefined(); // le hash ne part jamais vers le front
     expect(res.body.user.onboardingDone).toBe(false); // utilisé par le front pour la redirection
@@ -469,17 +477,17 @@ describe('PUT /users/me', () => {
     expect(inDb.lastname).toBe('Dupont');
   });
 
-  it('ne modifie pas les autres champs (email, token…)', async () => {
+  it('ne modifie pas les autres champs (email, tokenVersion…)', async () => {
     const { user, auth } = await createLoggedUser();
 
     await request(app)
       .put('/users/me')
       .set(auth)
-      .send({ firstname: 'Alicia', lastname: 'Dupont', email: 'pirate@test.fr', token: 'autre' });
+      .send({ firstname: 'Alicia', lastname: 'Dupont', email: 'pirate@test.fr', tokenVersion: 5 });
 
     const inDb = await User.findById(user._id);
     expect(inDb.email).toBe(user.email);
-    expect(inDb.token).toBe('token-test');
+    expect(inDb.tokenVersion).toBe(0);
   });
 
   it.each([
@@ -689,7 +697,7 @@ describe('PUT /users/me/password', () => {
 });
 
 describe('POST /users/signout', () => {
-  it('remplace le token : l’ancien ne permet plus d’accéder aux routes protégées', async () => {
+  it('l’ancien token ne permet plus d’accéder aux routes protégées', async () => {
     const { user, auth } = await createLoggedUser();
 
     const res = await request(app).post('/users/signout').set(auth);
@@ -701,10 +709,9 @@ describe('POST /users/signout', () => {
     const me = await request(app).get('/users/me').set(auth);
     expect(me.statusCode).toBe(401);
 
-    // un nouveau token a été enregistré en base
+    // la version de token a augmenté en base : les tokens déjà donnés ne marchent plus
     const inDb = await User.findById(user._id);
-    expect(inDb.token).toBeDefined();
-    expect(inDb.token).not.toBe('token-test');
+    expect(inDb.tokenVersion).toBe(1);
   });
 
   it('permet de se reconnecter ensuite avec email et mot de passe', async () => {
@@ -720,7 +727,6 @@ describe('POST /users/signout', () => {
 
     expect(res.statusCode).toBe(200);
     // le token renvoyé par signin est le nouveau, et il fonctionne
-    expect(res.body.token).not.toBe('token-test');
     const me = await request(app)
       .get('/users/me')
       .set({ Authorization: `Bearer ${res.body.token}` });

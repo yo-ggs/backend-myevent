@@ -23,17 +23,19 @@ async function closeDatabase() {
   await mongoose.connection.close();
 }
 
-// Crée directement en base un utilisateur connecté (avec un token) et renvoie le header à envoyer.
+// Crée directement en base un utilisateur connecté et renvoie son token (JWT) et le header à envoyer.
 // Permet de tester les routes protégées sans dépendre des routes d'inscription / connexion.
-async function createLoggedUser(token = 'token-test') {
+// label sert seulement à donner un email différent à chaque utilisateur.
+async function createLoggedUser(label = 'token-test') {
   const User = require('../../models/users');
+  const createToken = require('../../modules/token');
   const user = await User.create({
     firstname: 'Test',
     lastname: 'User',
-    email: `${token}@test.fr`,
-    token,
+    email: `${label}@test.fr`,
   });
-  return { user, auth: { Authorization: `Bearer ${token}` } };
+  const token = createToken(user);
+  return { user, token, auth: { Authorization: `Bearer ${token}` } };
 }
 
 module.exports = { assertTestDatabase, clearDatabase, closeDatabase, createLoggedUser };

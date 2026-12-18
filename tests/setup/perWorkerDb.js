@@ -8,3 +8,6 @@ process.env.CONNECTION_STRING = process.env.CONNECTION_STRING.replace(
   /\/myevent-test[^?]*/,
   `/myevent-test-${workerId}`,
 );
+
+// Clé secrète des tokens de connexion (JWT) pendant les tests : le .env n'est pas lu par Jest
+process.env.JWT_SECRET = 'secret-des-tests';
